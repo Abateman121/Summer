@@ -14,8 +14,18 @@
     <a href="/parent/rewards">Rewards</a>
     <a href="/parent/history">History</a>
     <a href="/parent/api-keys">API keys</a>
+    <a href="/admin">Admin</a>
   </nav>
 </header>
+
+{% if admin_setup_needed %}
+<section class="card card-notice">
+  <h2 class="section-title">🛡️ Set up the admin account</h2>
+  <p>This version adds a platform admin for email settings, alerts and password resets.
+     No admin exists yet. <a href="/setup-admin" class="btn btn-small btn-primary">Create the admin account</a></p>
+  <p class="muted small">Or from the server: <code>docker exec -it summer python -m app create-admin</code></p>
+</section>
+{% endif %}
 
 {% if pending_completions %}
 <section class="card">
@@ -202,6 +212,16 @@
     </form>
     <p class="muted small">Deductions count immediately and can be removed later from <a href="/parent/history">History</a>.</p>
   {% endif %}
+</section>
+
+<section class="card">
+  <h2 class="section-title">💾 Backup &amp; export</h2>
+  <p class="muted small">Download everything: kids, chores, rewards and the full points history.</p>
+  <div class="row-actions">
+    <a class="btn btn-primary" href="/parent/export/db" download>Download database</a>
+    <a class="btn" href="/parent/export/csv" download>Download CSV (ZIP)</a>
+  </div>
+  <p class="muted small">The database copy can replace <code>summer.db</code> to restore. Admin logins and email/Pushover passwords are left out of it.</p>
 </section>
 
 {% endblock %}

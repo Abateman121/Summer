@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}Admin — Summer{% endblock %}
+{% block content %}
+
+<header class="page-header">
+  <h1>🛡️ Admin</h1>
+  <p class="muted">Signed in as {{ admin.email }} · <a href="/admin/logout">Sign out</a> · <a href="/parent">Parent area</a></p>
+</header>
+
+<section class="card">
+  <h2 class="section-title">📬 Status</h2>
+  <ul class="status-list">
+    <li>Email (SMTP): {% if smtp_ready %}<span class="badge-tag badge-ok">configured</span>{% else %}<span class="badge-tag badge-inactive">not set up</span>{% endif %}</li>
+    <li>Request alerts: {% for s in settings if s.spec.key == 'alerts_enabled' %}{% if s.value == 'true' %}<span class="badge-tag badge-ok">on</span>{% else %}<span class="badge-tag badge-inactive">off (kill switch)</span>{% endif %}{% endfor %}</li>
+    <li>Pending requests right now: <strong>{{ pending_count }}</strong></li>
+  </ul>
+  <div class="row-actions">
+    <form method="post" action="/admin/test-email" class="inline-form">
+      <label for="te-to" class="sr-only">Send test email to</label>
+      <input type="email" name="recipient" id="te-to" placeholder="Send a test email to…" required value="{{ admin.email }}">
+      <button type="submit" class="btn btn-primary">Send test email</button>
+    </form>
+    <form method="post" action="/admin/test-pushover" class="inline-form">
+      <button type="submit" class="btn">Send test Pushover</button>
+    </form>
+    <form method="post" action="/admin/digest-now" class="inline-form">
+      <button type="submit" class="btn">Send digest now</button>
+    </form>
+  </div>
+</section>
+
+<section class="card">
+  <h2 class="section-title">⚙️ Settings</h2>
+  <form method="post" action="/admin/settings" class="settings-form" autocomplete="off">
+    {% for s in settings %}
+      {% set k = s.spec.key %}
+      <div class="form-row{% if k in ('smtp_use_tls','alerts_enabled','pushover_enabled','digest_enabled') %} form-row-checkbox{% endif %}">
+        {% if k in ('smtp_use_tls','alerts_enabled','pushover_enabled','digest_enabled') %}
+          <label><input type="checkbox" name="{{ k }}" {% if s.value == 'true' %}checked{% endif %}{% if s.locked %} disabled{% endif %}> {{ s.spec.description }}</label>
+        {% else %}
+          <label for="set-{{ k }}">{{ s.spec.description }}</label>
+          {% if s.spec.secret %}
+            <input type="password" name="{{ k }}" id="set-{{ k }}" autocomplete="new-password"
+                   placeholder="{% if s.is_set %}•••• saved — leave blank to keep{% else %}not set{% endif %}"{% if s.locked %} disabled{% endif %}>
+            {% if s.is_set and not s.locked %}<label class="small"><input type="checkbox" name="clear_{{ k }}"> remove saved value</label>{% endif %}
+          {% else %}
+            <input type="{% if k == 'digest_time' %}time{% elif k == 'smtp_port' %}number{% else %}text{% endif %}" name="{{ k }}" id="set-{{ k }}" value="{{ s.value }}"{% if s.locked %} disabled{% endif %}>
+          {% endif %}
+        {% endif %}
+        {% if s.locked %}<span class="muted small">Set by the {{ s.spec.env }} environment variable.</span>{% endif %}
+      </div>
+    {% endfor %}
+    <p class="muted small">Gmail: use an <em>app password</em> (Google account → Security → App passwords), port 587 with STARTTLS.
+       The daily digest goes out at the set time if anything is waiting; Pushover pings arrive as each request comes in.</p>
+    <button type="submit" class="btn btn-primary">Save settings</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2 class="section-title">📜 Email log</h2>
+  <form method="get" action="/admin" class="inline-form">
+    <select name="category" onchange="this.form.submit()">
+      <option value="">All categories</option>
+      {% for c in email_categories %}<option value="{{ c }}"{% if c == log_category %} selected{% endif %}>{{ c }}</option>{% endfor %}
+    </select>
+    <noscript><button type="submit" class="btn btn-small">Filter</button></noscript>
+  </form>
+  {% if email_log %}
+    <table class="log-table">
+      <thead><tr><th>When</th><th>Category</th><th>To</th><th>Subject</th><th>Result</th></tr></thead>
+      <tbody>
+        {% for e in email_log %}
+          <tr class="log-{{ e.status }}">
+            <td>{{ e.created_at | humantime }}</td>
+            <td>{{ e.category }}</td>
+            <td>{{ e.recipient }}</td>
+            <td>{{ e.subject }}</td>
+            <td>{{ e.status }}{% if e.error %}<div class="muted small">{{ e.error }}</div>{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="muted">No emails yet.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2 class="section-title">👥 Admins</h2>
+  <ul class="manage-list">
+    {% for a in admins %}
+      <li class="manage-row">
+        <div class="pending-row">
+          <div class="pending-info">
+            <span class="pending-name">{{ a.email }}</span>
+            {% if not a.is_active %}<span class="badge-tag badge-inactive">deactivated</span>{% endif %}
+            <span class="muted small">{% if a.last_login_at %}last sign-in {{ a.last_login_at | humantime }}{% else %}never signed in{% endif %}</span>
+          </div>
+          <div class="pending-actions">
+            <form method="post" action="/admin/admins/{{ a.id }}/reset" class="inline-form">
+              <button type="submit" class="btn btn-small">Email reset link</button>
+            </form>
+            {% if a.id != admin.id %}
+              <form method="post" action="/admin/admins/{{ a.id }}/toggle" class="inline-form delete-form"
+                    data-confirm="{% if a.is_active %}Deactivate{% else %}Reactivate{% endif %} {{ a.email }}?">
+                <button type="submit" class="btn btn-small btn-danger">{% if a.is_active %}Deactivate{% else %}Reactivate{% endif %}</button>
+              </form>
+            {% endif %}
+          </div>
+        </div>
+      </li>
+    {% endfor %}
+  </ul>
+  <form method="post" action="/admin/admins/add" class="inline-form">
+    <label for="aa-email" class="sr-only">New admin email</label>
+    <input type="email" name="email" id="aa-email" placeholder="Add an admin by email" required>
+    <button type="submit" class="btn btn-primary">Add admin</button>
+  </form>
+  <p class="muted small">New admins get an email link to choose their password.</p>
+</section>
+
+<section class="card">
+  <h2 class="section-title">🔑 Change your password</h2>
+  <form method="post" action="/admin/password" class="stack-form">
+    <label for="cp-cur">Current password</label>
+    <input type="password" name="current" id="cp-cur" required autocomplete="current-password">
+    <label for="cp-new">New password (at least 10 characters)</label>
+    <input type="password" name="password" id="cp-new" required minlength="10" autocomplete="new-password">
+    <label for="cp-confirm">Repeat it</label>
+    <input type="password" name="confirm" id="cp-confirm" required minlength="10" autocomplete="new-password">
+    <button type="submit" class="btn btn-primary">Change password</button>
+  </form>
+</section>
+
+{% endblock %}

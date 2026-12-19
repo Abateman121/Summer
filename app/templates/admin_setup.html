@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Create admin — Summer{% endblock %}
+{% block content %}
+
+<section class="login-card">
+  <h1>🛡️ Create the admin account</h1>
+  <p class="muted">The admin manages app-wide settings: email, alerts and password resets.
+     The parent PIN keeps working as before for the family pages.</p>
+  <form method="post" action="/setup-admin" class="stack-form">
+    <label for="sa-email">Email</label>
+    <input type="email" name="email" id="sa-email" required autocomplete="username" autofocus>
+    <label for="sa-pass">Password (at least 10 characters)</label>
+    <input type="password" name="password" id="sa-pass" required minlength="10" autocomplete="new-password">
+    <label for="sa-confirm">Repeat password</label>
+    <input type="password" name="confirm" id="sa-confirm" required minlength="10" autocomplete="new-password">
+    <button type="submit" class="btn btn-primary btn-large">Create admin</button>
+  </form>
+</section>
+
+{% endblock %}

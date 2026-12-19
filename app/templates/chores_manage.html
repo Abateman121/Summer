@@ -12,6 +12,7 @@
     <a href="/parent/rewards">Rewards</a>
     <a href="/parent/history">History</a>
     <a href="/parent/api-keys">API keys</a>
+    <a href="/admin">Admin</a>
   </nav>
 </header>
 
@@ -39,6 +40,9 @@
       <label for="ch-desc">Description (optional)</label>
       <input type="text" name="description" id="ch-desc" maxlength="500" placeholder="Any extra context">
     </div>
+    <div class="form-row form-row-checkbox">
+      <label><input type="checkbox" name="is_daily"> Daily chore (each kid can log it once a day)</label>
+    </div>
     <button type="submit" class="btn btn-primary">Add chore</button>
   </form>
 </section>
@@ -54,6 +58,7 @@
               <span class="manage-avatar">{{ c.category.emoji if c.category else '⭐' }}</span>
               <span class="manage-name">{{ c.name }}</span>
               <span class="manage-balance">{{ c.points }} pts</span>
+              {% if c.is_daily %}<span class="badge-tag badge-daily">daily</span>{% endif %}
               {% if not c.is_active %}<span class="badge-tag badge-inactive">paused</span>{% endif %}
               <span class="manage-chevron">✏️</span>
             </summary>
@@ -83,6 +88,12 @@
                 <label>
                   <input type="checkbox" name="is_active" {% if c.is_active %}checked{% endif %}>
                   Active (uncheck to pause this chore)
+                </label>
+              </div>
+              <div class="form-row form-row-checkbox">
+                <label>
+                  <input type="checkbox" name="is_daily" {% if c.is_daily %}checked{% endif %}>
+                  Daily (each kid can log it once a day)
                 </label>
               </div>
               <div class="row-actions">

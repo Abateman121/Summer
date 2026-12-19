@@ -26,9 +26,15 @@ class Kid(Base):
     name: Mapped[str] = mapped_column(String(64), nullable=False)
     color: Mapped[str] = mapped_column(String(7), default="#3b82f6")  # hex
     avatar_emoji: Mapped[str] = mapped_column(String(8), default="🙂")
-    pin: Mapped[str | None] = mapped_column(String(12), nullable=True, default=None)
+    # Salted PBKDF2 hash (see auth.hash_secret), never the plain PIN.
+    pin: Mapped[str | None] = mapped_column(String(128), nullable=True, default=None)
+    # Savings goal: the reward this kid is saving up for (optional).
+    goal_reward_id: Mapped[int | None] = mapped_column(
+        ForeignKey("rewards.id", ondelete="SET NULL"), nullable=True, default=None
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
 
+    goal_reward: Mapped["Reward | None"] = relationship(foreign_keys=[goal_reward_id])
     completions: Mapped[list["ChoreCompletion"]] = relationship(
         back_populates="kid", cascade="all, delete-orphan"
     )
@@ -61,6 +67,8 @@ class Chore(Base):
         ForeignKey("categories.id", ondelete="SET NULL"), nullable=True
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Daily chores can be logged once per kid per local day.
+    is_daily: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
 
     category: Mapped[Category | None] = relationship(back_populates="chores")
@@ -201,3 +209,68 @@ class ApiKey(Base):
     prefix: Mapped[str] = mapped_column(String(16), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+
+
+# ---------------------------------------------------------------------------
+# Platform admin (Feature E) and outbound email (Feature C)
+# ---------------------------------------------------------------------------
+# These tables sit above the family data. They are kept out of the parent's
+# database export (see main.parent_export_db) so a family backup never
+# carries admin credentials or SMTP/Pushover secrets.
+
+
+class AdminUser(Base):
+    __tablename__ = "admin_users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+
+
+class AdminPasswordResetToken(Base):
+    __tablename__ = "admin_password_reset_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    admin_user_id: Mapped[int] = mapped_column(
+        ForeignKey("admin_users.id", ondelete="CASCADE"), nullable=False
+    )
+    # SHA-256 of the token in the emailed link; the token itself is never stored.
+    token_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+
+    admin_user: Mapped[AdminUser] = relationship()
+
+
+class GlobalSetting(Base):
+    """App-wide key/value settings managed on the admin page."""
+
+    __tablename__ = "global_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    setting_key: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    setting_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    description: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+    updated_by_admin_id: Mapped[int | None] = mapped_column(
+        ForeignKey("admin_users.id"), nullable=True, default=None
+    )
+
+
+class EmailLog(Base):
+    """One row per outbound email attempt (sent, skipped or failed)."""
+
+    __tablename__ = "email_log"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False, index=True)
+    recipient: Mapped[str] = mapped_column(String(255), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    category: Mapped[str] = mapped_column(String(32), default="", nullable=False, index=True)
+    # "sent", "skipped" (SMTP not configured) or "failed"
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    error: Mapped[str] = mapped_column(Text, default="", nullable=False)

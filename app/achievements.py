@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Union
@@ -35,84 +36,107 @@ def to_local_date(dt: datetime) -> date:
     return dt.astimezone(_local_tz()).date()
 
 
-def _approved_only(
-    completions: list[models.ChoreCompletion],
-) -> list[models.ChoreCompletion]:
-    """Drop pending/denied rows. Points only count once a parent approves.
+def local_today() -> date:
+    return datetime.now(_local_tz()).date()
 
-    Denied rows are excluded as well — they're a record of what wasn't
-    done, not a record of earnings. Pending rows haven't been awarded
-    yet so they shouldn't be in the balance either.
-    """
+
+def _approved_only(
+    completions: Iterable[models.ChoreCompletion],
+) -> list[models.ChoreCompletion]:
+    """Drop pending/denied rows. Points only count once a parent approves."""
     return [c for c in completions if c.status == models.STATUS_APPROVED]
 
 
-def compute_balance(
-    completions: list[models.ChoreCompletion],
-    redemptions: list[models.RewardRedemption],
-    deductions: list[models.Deduction] | None = None,
-) -> int:
-    """Current point balance = lifetime earned (approved) - lifetime spent
-    + lifetime deducted.
+def _done(
+    completions: Iterable[models.ChoreCompletion],
+) -> list[models.ChoreCompletion]:
+    """Approved completions that actually earned points.
 
-    `deductions` are rows on the Deduction table; their `points` field is
-    always negative or zero, so summing them and adding to the ledger
-    naturally subtracts from the balance. An empty/None list is treated
-    as zero deductions — existing call sites that don't pass a deductions
-    list continue to work unchanged.
+    A completion a parent adjusted down to 0 (or below) is not "a chore
+    done": it must not keep a streak alive or count toward badges.
     """
-    approved = _approved_only(completions)
-    earned = sum(c.points_earned or 0 for c in approved)
-    spent = sum(r.points_spent for r in redemptions)
+    return [c for c in _approved_only(completions) if (c.points_earned or 0) > 0]
+
+
+def compute_balance(
+    completions: Iterable[models.ChoreCompletion],
+    redemptions: Iterable[models.RewardRedemption],
+    deductions: Iterable[models.Deduction] | None = None,
+) -> int:
+    """Current balance = approved earned - approved spent + deductions.
+
+    `deductions.points` is always negative or zero, so adding it subtracts.
+    Pending and denied rows never count, whatever their stored value.
+    """
+    earned = sum(c.points_earned or 0 for c in _approved_only(completions))
+    spent = sum(
+        r.points_spent or 0
+        for r in redemptions
+        if r.status == models.STATUS_APPROVED
+    )
     deducted = sum(d.points for d in (deductions or []))
     return earned - spent + deducted
 
 
-def compute_lifetime_earned(completions: list[models.ChoreCompletion]) -> int:
+def compute_lifetime_earned(completions: Iterable[models.ChoreCompletion]) -> int:
     return sum(c.points_earned or 0 for c in _approved_only(completions))
 
 
-def compute_lifetime_deducted(deductions: list[models.Deduction]) -> int:
+def compute_lifetime_deducted(deductions: Iterable[models.Deduction]) -> int:
     """Total points deducted (negative or zero)."""
     return sum(d.points for d in deductions)
 
 
-def compute_streak(
-    completions: list[models.ChoreCompletion],
-    today: date | None = None,
-) -> int:
-    """Number of consecutive days (ending today or yesterday) with a completion.
+def streak_from_days(days: set[date], today: date | None = None) -> int:
+    """Consecutive days ending today or yesterday that appear in `days`.
 
-    The streak is "still alive" if the kid did a chore today or yesterday.
-    It only resets to 0 once a full day is missed.
+    The streak is "still alive" if there's a chore today or yesterday; it
+    only resets to 0 once a full day is missed.
     """
-    if today is None:
-        today = datetime.now(_local_tz()).date()
-
-    days_with_completion = {
-        to_local_date(c.completed_at) for c in _approved_only(completions)
-    }
-    if not days_with_completion:
+    if not days:
         return 0
-
-    # Pick the most recent completion date as the anchor. If today has a
-    # completion we walk back from today; otherwise from yesterday (still
-    # alive, just not yet active today).
-    if today in days_with_completion:
-        anchor = today
+    if today is None:
+        today = local_today()
+    if today in days:
+        cursor = today
+    elif today - timedelta(days=1) in days:
+        cursor = today - timedelta(days=1)
     else:
-        yesterday = today - timedelta(days=1)
-        if yesterday in days_with_completion:
-            anchor = yesterday
-        else:
-            return 0
-
+        return 0
     streak = 0
-    cursor = anchor
-    while cursor in days_with_completion:
+    while cursor in days:
         streak += 1
         cursor -= timedelta(days=1)
     return streak
+
+
+def done_days(completions: Iterable[models.ChoreCompletion]) -> set[date]:
+    """Local calendar days with at least one chore done."""
+    return {to_local_date(c.completed_at) for c in _done(completions)}
+
+
+def compute_streak(
+    completions: Iterable[models.ChoreCompletion],
+    today: date | None = None,
+) -> int:
+    """Current streak in days (see `streak_from_days`)."""
+    return streak_from_days(done_days(completions), today)
+
+
+def longest_streak_reached(days: set[date], length: int) -> date | None:
+    """The first day on which a run of `length` consecutive days was completed.
+
+    Returns None if no run that long has ever happened. Used for badges
+    that stay earned after the streak ends.
+    """
+    run = 0
+    prev: date | None = None
+    for d in sorted(days):
+        run = run + 1 if prev is not None and d - prev == timedelta(days=1) else 1
+        if run >= length:
+            return d
+        prev = d
+    return None
 
 
 @dataclass(frozen=True)
@@ -171,105 +195,94 @@ BADGES: list[dict] = [
     },
 ]
 
+_POINT_THRESHOLDS = {"half_century": 50, "century_club": 100, "superstar": 500}
+
 
 def compute_badges(
-    completions: list[models.ChoreCompletion],
-    redemptions: list[models.RewardRedemption],
+    completions: Iterable[models.ChoreCompletion],
+    redemptions: Iterable[models.RewardRedemption],
 ) -> list[Badge]:
     """Return the full badge list with earned / earned_at populated.
 
-    Only approved completions count. Pending/denied rows are excluded so a
-    streak or a "first chore" badge can't be earned from an unapproved
-    request.
+    Badges stay earned once earned. `earned_at` is the moment the badge
+    was actually reached: the completion that crossed a point threshold,
+    the chore that finished the 7th day in a row, the 10th chore of a day.
     """
-    approved = _approved_only(completions)
-    earned_total = compute_lifetime_earned(completions)
-    streak = compute_streak(completions)
+    approved = sorted(_approved_only(completions), key=lambda c: c.completed_at)
+    done = [c for c in approved if (c.points_earned or 0) > 0]
 
-    # Per-day completion count for the "chore champion" badge
-    per_day = Counter(to_local_date(c.completed_at) for c in approved)
-    max_chores_in_a_day = max(per_day.values(), default=0)
+    # When each point threshold was crossed (running total of approved points)
+    crossed: dict[str, datetime] = {}
+    running = 0
+    for c in approved:
+        running += c.points_earned or 0
+        for key, need in _POINT_THRESHOLDS.items():
+            if key not in crossed and running >= need:
+                crossed[key] = c.completed_at
 
-    first_completion_at = min(
-        (c.completed_at for c in approved), default=None
-    )
+    # Week Warrior: the first chore on the day a 7-day run was completed
+    week_warrior_at = None
+    run_day = longest_streak_reached({to_local_date(c.completed_at) for c in done}, 7)
+    if run_day is not None:
+        week_warrior_at = next(c.completed_at for c in done if to_local_date(c.completed_at) == run_day)
+
+    # Chore Champion: the 10th chore on the first day with 10
+    champion_at = None
+    per_day: Counter[date] = Counter()
+    for c in done:
+        d = to_local_date(c.completed_at)
+        per_day[d] += 1
+        if per_day[d] == 10:
+            champion_at = c.completed_at
+            break
+
     first_redemption_at = min(
-        (r.redeemed_at for r in redemptions), default=None
+        (r.redeemed_at for r in redemptions if r.status == models.STATUS_APPROVED),
+        default=None,
     )
 
-    def earned_at_for(condition: bool) -> datetime | None:
-        if not condition:
-            return None
-        # We don't store *when* the threshold was crossed, so use a sensible
-        # proxy: the timestamp of the completion that pushed them over, or
-        # the first redemption for the big spender.
-        return first_completion_at if first_completion_at else None
-
-    results: list[Badge] = []
-    for spec in BADGES:
-        key = spec["key"]
-        if key == "first_steps":
-            earned = first_completion_at is not None
-            earned_at = first_completion_at
-        elif key == "half_century":
-            earned = earned_total >= 50
-            earned_at = earned_at_for(earned)
-        elif key == "century_club":
-            earned = earned_total >= 100
-            earned_at = earned_at_for(earned)
-        elif key == "superstar":
-            earned = earned_total >= 500
-            earned_at = earned_at_for(earned)
-        elif key == "week_warrior":
-            earned = streak >= 7
-            earned_at = earned_at_for(earned)
-        elif key == "chore_champion":
-            earned = max_chores_in_a_day >= 10
-            # The completion that made the day reach 10
-            earned_at = None
-            if earned:
-                for c in sorted(approved, key=lambda c: c.completed_at):
-                    d = to_local_date(c.completed_at)
-                    if per_day[d] >= 10:
-                        # First completion of the day that hit 10
-                        same_day = sorted(
-                            [x for x in approved if to_local_date(x.completed_at) == d],
-                            key=lambda x: x.completed_at,
-                        )
-                        if len(same_day) >= 10:
-                            earned_at = same_day[9].completed_at
-                            break
-        elif key == "big_spender":
-            earned = first_redemption_at is not None
-            earned_at = first_redemption_at
-        else:  # pragma: no cover - defensive
-            earned = False
-            earned_at = None
-
-        results.append(
-            Badge(
-                key=key,
-                name=spec["name"],
-                emoji=spec["emoji"],
-                description=spec["description"],
-                earned=earned,
-                earned_at=earned_at,
-            )
+    earned_at: dict[str, datetime | None] = {
+        "first_steps": done[0].completed_at if done else None,
+        "half_century": crossed.get("half_century"),
+        "century_club": crossed.get("century_club"),
+        "superstar": crossed.get("superstar"),
+        "week_warrior": week_warrior_at,
+        "chore_champion": champion_at,
+        "big_spender": first_redemption_at,
+    }
+    return [
+        Badge(
+            key=spec["key"],
+            name=spec["name"],
+            emoji=spec["emoji"],
+            description=spec["description"],
+            earned=earned_at[spec["key"]] is not None,
+            earned_at=earned_at[spec["key"]],
         )
-    return results
+        for spec in BADGES
+    ]
 
 
 def start_of_week(d: date | None = None) -> date:
     """Return Monday of the week containing d, in the local timezone."""
     if d is None:
-        d = datetime.now(_local_tz()).date()
+        d = local_today()
     return d - timedelta(days=d.weekday())
+
+
+def day_bounds(d: date | None = None) -> tuple[datetime, datetime]:
+    """Return (local midnight, next local midnight) for day d, as UTC."""
+    if d is None:
+        d = local_today()
+    start_local = datetime.combine(d, datetime.min.time(), tzinfo=_local_tz())
+    end_local = datetime.combine(d + timedelta(days=1), datetime.min.time(), tzinfo=_local_tz())
+    return start_local.astimezone(timezone.utc), end_local.astimezone(timezone.utc)
 
 
 def week_bounds(d: date | None = None) -> tuple[datetime, datetime]:
     """Return (start_of_week_midnight, end_of_week_midnight) as UTC datetimes."""
     if d is None:
-        d = datetime.now(_local_tz()).date()
+        d = local_today()
     start_local = datetime.combine(
         start_of_week(d), datetime.min.time(), tzinfo=_local_tz()
     )

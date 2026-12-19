@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Choose a new password — Summer{% endblock %}
+{% block content %}
+
+<section class="login-card">
+  <h1>🔑 Choose a new password</h1>
+  <form method="post" action="/admin/reset/{{ token }}" class="stack-form">
+    <label for="ar-pass">New password (at least 10 characters)</label>
+    <input type="password" name="password" id="ar-pass" required minlength="10" autocomplete="new-password" autofocus>
+    <label for="ar-confirm">Repeat it</label>
+    <input type="password" name="confirm" id="ar-confirm" required minlength="10" autocomplete="new-password">
+    <button type="submit" class="btn btn-primary btn-large">Save password</button>
+  </form>
+</section>
+
+{% endblock %}

@@ -1,0 +1,173 @@
+"""End-to-end tests against a throwaway database (FastAPI TestClient).
+
+The database URL must be set before app.database is imported, so this
+module configures the environment first.
+"""
+from __future__ import annotations
+
+import os
+import sqlite3
+import tempfile
+
+_TMP = tempfile.mkdtemp(prefix="summer-test-")
+os.environ["DATABASE_URL"] = f"sqlite:///{_TMP}/summer.db"
+os.environ["PARENT_PIN"] = "2468"
+os.environ["SESSION_SECRET"] = "test-secret-" + "x" * 32
+os.environ["TZ"] = "UTC"
+os.environ.pop("KID_PIN_REQUIRED", None)
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import select  # noqa: E402
+
+from app import models  # noqa: E402
+from app.database import SessionLocal  # noqa: E402
+from app.main import app  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+def _db():
+    return SessionLocal()
+
+
+def test_fresh_install_is_gated_until_admin_exists(client):
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/setup-admin"
+    # The setup page itself requires the parent PIN first
+    r = client.get("/setup-admin", follow_redirects=False)
+    assert r.headers["location"].startswith("/login")
+    r = client.post("/login", data={"pin": "2468", "next": "/setup-admin"}, follow_redirects=False)
+    assert r.headers["location"].startswith("/setup-admin")
+    r = client.post(
+        "/setup-admin",
+        data={"email": "Admin@Example.com", "password": "correct horse", "confirm": "correct horse"},
+        follow_redirects=False,
+    )
+    assert r.headers["location"].startswith("/admin")
+    assert client.get("/", follow_redirects=False).status_code == 200
+
+
+def test_login_next_is_local_only(client):
+    r = client.post("/login", data={"pin": "2468", "next": "https://evil.example"}, follow_redirects=False)
+    assert r.headers["location"].startswith("/parent")
+
+
+def test_admin_settings_never_echo_secrets(client):
+    r = client.post("/admin/settings", data={"smtp_password": "app-pass-123", "digest_time": "19:00"},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    page = client.get("/admin").text
+    assert "app-pass-123" not in page
+    assert "saved" in page
+    # Test email without SMTP configured is logged as skipped, not sent
+    client.post("/admin/test-email", data={"recipient": "someone@example.com"})
+    with _db() as db:
+        row = db.execute(select(models.EmailLog).order_by(models.EmailLog.id.desc())).scalars().first()
+        assert row.category == "test" and row.status == "skipped"
+
+
+def test_kid_pin_is_hashed(client):
+    r = client.post("/parent/kids/add", data={"name": "Pat", "color": "#112233", "avatar_emoji": "🦊", "pin": "9876"},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    with _db() as db:
+        kid = db.execute(select(models.Kid).where(models.Kid.name == "Pat")).scalar_one()
+        assert kid.pin.startswith("pbkdf2_sha256$") and "9876" not in kid.pin
+    r = client.post("/parent/kids/add", data={"name": "Bad", "color": "#112233", "pin": "12"}, follow_redirects=False)
+    assert "error" in r.headers["location"]
+
+
+def test_daily_chore_once_per_day(client):
+    with _db() as db:
+        kid = db.execute(select(models.Kid).order_by(models.Kid.id)).scalars().first()
+        chore = models.Chore(name="Brush teeth", points=2, is_daily=True)
+        db.add(chore)
+        db.commit()
+        kid_id, chore_id = kid.id, chore.id
+    first = client.post(f"/kid/{kid_id}/request-chore", data={"chore_id": chore_id}, follow_redirects=False)
+    assert "msg" in first.headers["location"]
+    second = client.post(f"/kid/{kid_id}/request-chore", data={"chore_id": chore_id}, follow_redirects=False)
+    assert "error" in second.headers["location"]
+    # Parent can't log it again without an explicit override...
+    r = client.post("/parent/complete-chore", data={"kid_id": kid_id, "chore_id": chore_id}, follow_redirects=False)
+    assert "error" in r.headers["location"]
+    # ...but can with one
+    r = client.post("/parent/complete-chore", data={"kid_id": kid_id, "chore_id": chore_id, "points_override": "3"},
+                    follow_redirects=False)
+    assert "msg" in r.headers["location"]
+
+
+def test_undo_approved_reward_keeps_history(client):
+    with _db() as db:
+        kid = db.execute(select(models.Kid).order_by(models.Kid.id)).scalars().first()
+        rw = models.Reward(name="Test treat", cost=1)
+        db.add(rw)
+        db.add(models.ChoreCompletion(kid_id=kid.id, chore_id=db.execute(select(models.Chore.id)).scalars().first(),
+                                      points_earned=5))
+        db.commit()
+        kid_id, reward_id = kid.id, rw.id
+    client.post("/parent/redeem", data={"kid_id": kid_id, "reward_id": reward_id})
+    with _db() as db:
+        red = db.execute(select(models.RewardRedemption).where(models.RewardRedemption.reward_id == reward_id)).scalar_one()
+        red_id = red.id
+    client.post(f"/parent/undo-redemption/{red_id}")
+    with _db() as db:
+        red = db.get(models.RewardRedemption, red_id)
+        assert red is not None and red.status == models.STATUS_DENIED and red.points_spent == 0
+
+
+def test_savings_goal_and_kid_page(client):
+    with _db() as db:
+        kid = db.execute(select(models.Kid).order_by(models.Kid.id)).scalars().first()
+        rw = db.execute(select(models.Reward).where(models.Reward.is_active.is_(True))).scalars().first()
+        kid_id, reward_id, reward_name = kid.id, rw.id, rw.name
+    client.post(f"/kid/{kid_id}/goal", data={"reward_id": reward_id})
+    page = client.get(f"/kid/{kid_id}").text
+    assert "This week" in page and reward_name in page and "progress-bar" in page
+    assert client.get("/").status_code == 200
+    assert client.get("/embed/kids").status_code == 200
+    assert client.get("/print").status_code == 200
+    assert client.get("/parent/history").status_code == 200
+
+
+def test_db_export_strips_admin_data(client):
+    r = client.get("/parent/export/db")
+    assert r.status_code == 200
+    path = os.path.join(_TMP, "export.db")
+    with open(path, "wb") as f:
+        f.write(r.content)
+    con = sqlite3.connect(path)
+    try:
+        assert con.execute("SELECT COUNT(*) FROM admin_users").fetchone()[0] == 0
+        assert con.execute("SELECT COUNT(*) FROM email_log").fetchone()[0] == 0
+        assert con.execute("SELECT COUNT(*) FROM global_settings WHERE setting_key = 'smtp_password'").fetchone()[0] == 0
+        assert con.execute("SELECT COUNT(*) FROM kids").fetchone()[0] >= 2
+    finally:
+        con.close()
+
+
+def test_csv_export(client):
+    r = client.get("/parent/export/csv")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+
+
+def test_stats_api_requires_key(client):
+    assert client.get("/api/v1/stats").status_code == 401
+
+
+def test_admin_login_and_reset_flow(client):
+    client.get("/admin/logout")
+    r = client.post("/admin/login", data={"email": "admin@example.com", "password": "wrong password"},
+                    follow_redirects=False)
+    assert "error" in r.headers["location"]
+    r = client.post("/admin/login", data={"email": "ADMIN@example.com", "password": "correct horse"},
+                    follow_redirects=False)
+    assert r.headers["location"].startswith("/admin")
+    # Forgot-password answers the same for unknown addresses
+    r = client.post("/admin/forgot", data={"email": "nobody@example.com"}, follow_redirects=False)
+    assert "msg" in r.headers["location"]

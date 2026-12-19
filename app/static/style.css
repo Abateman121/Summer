@@ -1032,3 +1032,41 @@ body.embed,
 .embed .kid-avatar { font-size: 1.6rem; }
 .embed .kid-balance { font-size: 1.4rem; }
 :root[data-theme="dark"] .embed .kid-card { background: rgba(255, 255, 255, 0.05); box-shadow: none; }
+
+/* --------------------------------------------------------------------------
+   v0.3.0: this-week stats, savings goals, daily chores, admin pages
+   -------------------------------------------------------------------------- */
+.week-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.week-stat { text-align: center; padding: 10px 4px; border-radius: var(--radius-sm); background: var(--bg); border: 1px solid var(--border); }
+.week-stat .stat-num { font-size: 1.3rem; font-weight: 700; }
+.week-stat .stat-label { font-size: 0.75rem; color: var(--text-muted); }
+.week-earned .stat-num { color: var(--success-dark); }
+.week-spent .stat-num { color: var(--reward-dark); }
+.week-deducted .stat-num { color: var(--danger-dark); }
+
+.progress { display: inline-block; position: relative; height: 8px; width: 100%; background: var(--border); border-radius: 999px; overflow: hidden; vertical-align: middle; }
+.progress-large { display: block; height: 16px; margin: 8px 0; }
+.progress-bar { display: block; height: 100%; background: var(--kid-color, var(--primary)); border-radius: 999px; transition: width 0.4s; }
+.goal-title { font-weight: 700; font-size: 1.1rem; }
+.goal-meta { font-size: 0.9rem; color: var(--text-muted); margin-bottom: 8px; }
+.goal-mini { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 0.75rem; color: var(--text-muted); }
+.goal-mini .progress { flex: 1; height: 6px; }
+
+.badge-daily { background: #dbeafe; color: #1e40af; }
+.badge-ok { background: #d1fae5; color: #065f46; }
+.btn-small { font-size: 0.85rem; padding: 6px 10px; min-height: 32px; }
+.btn-ghost { background: transparent; border: 1px solid var(--border); color: var(--text-muted); }
+
+.card-notice { border-left: 4px solid var(--primary); }
+.stack-form { display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
+.stack-form input { padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-card); color: var(--text); font-size: 1rem; }
+.settings-form .form-row { margin-bottom: 10px; }
+.status-list { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 6px; }
+.log-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 8px; }
+.log-table th, .log-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.log-table tr.log-failed td { color: var(--danger-dark); }
+.log-table tr.log-skipped td { color: var(--text-muted); }
+@media (max-width: 600px) {
+  .week-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .log-table th:nth-child(4), .log-table td:nth-child(4) { display: none; }
+}

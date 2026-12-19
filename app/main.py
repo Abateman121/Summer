@@ -1,7 +1,8 @@
-"""FastAPI application: routes, middleware, and startup hooks.
+"""FastAPI application: family routes, middleware, and startup hooks.
 
-The app is organized in a single file because the surface is small and
-cohesive. Sections below:
+Family-facing routes (kids, parent PIN area, public API) live here; the
+platform admin lives in app/admin.py and shares templates via app/web.py.
+Sections below:
   1. App setup (middleware, static, templates)
   2. Startup / shutdown
   3. Helpers (balance/leaderboard computations over a Session)
@@ -11,29 +12,36 @@ cohesive. Sections below:
 """
 from __future__ import annotations
 
+import csv
+import io
 import logging
 import os
+import re
+import sqlite3
+import tempfile
+import zipfile
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from urllib.parse import urlencode
 from typing import Annotated, Optional
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
+from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Request, status
 from fastapi.responses import (
+    FileResponse,
     HTMLResponse,
     JSONResponse,
     PlainTextResponse,
     RedirectResponse,
+    Response,
 )
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
+from starlette.background import BackgroundTask
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import achievements, models
+from app import achievements, admin, models, notify
 from app.auth import (
     SESSION_KEY,
     api_key_from_request,
@@ -41,6 +49,7 @@ from app.auth import (
     client_ip,
     generate_api_key,
     hash_api_key,
+    hash_secret,
     is_authenticated,
     lockout_remaining,
     parent_pin,
@@ -48,26 +57,70 @@ from app.auth import (
     record_failed_attempt,
     require_https,
     require_kid_pin,
-    require_parent,
     session_secret,
+    valid_kid_pin,
+    verify_secret,
 )
-from app.database import SessionLocal, get_db, init_db
+from app.database import SessionLocal, get_db, init_db, sqlite_path
 from app.seed import seed_if_empty
+from app.web import APP_VERSION, STATIC_DIR, base_url, templates
+from app.web import redirect as _redirect
+from app.web import render as _render
 
 log = logging.getLogger("summer")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
+
+
+# ---------------------------------------------------------------------------
+# 2. Startup / shutdown
+# ---------------------------------------------------------------------------
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    fresh = init_db()
+    db = SessionLocal()
+    try:
+        seed_if_empty(db)
+        no_admin = admin.admin_count(db) == 0
+        notify.prune_email_log(db)
+    finally:
+        db.close()
+    # Fresh installs are gated to /setup-admin until an admin exists;
+    # upgraded installs only get a banner on /parent (see admin.py).
+    app.state.admin_setup_needed = no_admin
+    app.state.admin_setup_gate = fresh and no_admin
+    scheduler = notify.DigestScheduler()
+    scheduler.start()
+    log.info("Summer is ready.")
+    yield
+    scheduler.stop()
+
 
 # ---------------------------------------------------------------------------
 # 1. App setup
 # ---------------------------------------------------------------------------
 
-BASE_DIR = Path(__file__).resolve().parent
-STATIC_DIR = BASE_DIR / "static"
-TEMPLATES_DIR = BASE_DIR / "templates"
+app = FastAPI(title="Summer", version=APP_VERSION, lifespan=lifespan)
 
-app = FastAPI(title="Summer", version="0.2.2")
 
-# SessionMiddleware signs the cookie using SESSION_SECRET.
+@app.middleware("http")
+async def admin_setup_gate(request: Request, call_next):
+    if getattr(request.app.state, "admin_setup_needed", False):
+        # An admin may have been created from the CLI since startup.
+        db = SessionLocal()
+        try:
+            request.app.state.admin_setup_needed = admin.admin_count(db) == 0
+        finally:
+            db.close()
+    blocked = admin.admin_gate(request)
+    if blocked is not None:
+        return blocked
+    return await call_next(request)
+
+
+# SessionMiddleware signs the cookie using SESSION_SECRET. Added last so it
+# runs first (outermost) and the setup gate can read the session.
 # FORCE_HTTPS=true enables secure/HTTPS-only cookies when behind a proxy.
 app.add_middleware(
     SessionMiddleware,
@@ -78,58 +131,13 @@ app.add_middleware(
 )
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
-
-templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
-
-
-def _fmt_time(dt: datetime) -> str:
-    """Format hour:minute AM/PM in a way that works on both Windows and Unix.
-
-    Python's `%I` is portable but the no-pad specifier (`%-I`) is not. We
-    strip the leading zero manually.
-    """
-    raw = dt.strftime("%I:%M %p").lstrip("0")
-    return raw or "12:00 AM"
+app.include_router(admin.router)
 
 
 def _utcnow() -> datetime:
     """Return the current UTC time. Used for stamping approval timestamps."""
     return datetime.now(timezone.utc)
 
-
-def _fmt_day(d) -> str:  # noqa: ANN001 - accepts date or datetime
-    """Format 'Mon DD' (no zero-pad) portably across platforms."""
-    return f"{d.strftime('%b')} {int(d.strftime('%d'))}"
-
-
-def _humanize_timedelta(dt: datetime) -> str:
-    """Format a datetime for the kid-facing UI, e.g. 'Today 3:42 PM'."""
-    local_tz = datetime.now().astimezone().tzinfo
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    local = dt.astimezone(local_tz)
-    now = datetime.now(local_tz)
-    if local.date() == now.date():
-        return f"Today {_fmt_time(local)}"
-    if local.date() == (now - timedelta(days=1)).date():
-        return f"Yesterday {_fmt_time(local)}"
-    if (now - local).days < 7:
-        return f"{local.strftime('%a')} {_fmt_time(local)}"
-    return _fmt_day(local)
-
-
-def _week_label(now: datetime | None = None) -> str:
-    if now is None:
-        now = datetime.now().astimezone()
-    monday = now - timedelta(days=now.weekday())
-    return f"Week of {_fmt_day(monday)}, {monday.year}"
-
-
-# Make helpers available in all templates
-templates.env.filters["humantime"] = _humanize_timedelta
-templates.env.globals["week_label"] = _week_label
-templates.env.globals["app_version"] = app.version
-templates.env.globals["kid_pin_required"] = require_kid_pin()
 
 # Curated emoji set the parent can pick from for a kid's avatar. Roughly
 # grouped: mammals, bears, misc animals, mythical / dinos, sea / bugs, fun.
@@ -202,21 +210,7 @@ DEDUCTION_CATEGORY_SUGGESTIONS: list[str] = [
 ]
 templates.env.globals["deduction_categories"] = DEDUCTION_CATEGORY_SUGGESTIONS
 
-
-# ---------------------------------------------------------------------------
-# 2. Startup / shutdown
-# ---------------------------------------------------------------------------
-
-
-@app.on_event("startup")
-def _startup() -> None:
-    init_db()
-    db = SessionLocal()
-    try:
-        seed_if_empty(db)
-    finally:
-        db.close()
-    log.info("Summer is ready.")
+_HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
 @app.get("/healthz", response_class=PlainTextResponse, include_in_schema=False)
@@ -229,83 +223,59 @@ def healthz() -> str:
 # ---------------------------------------------------------------------------
 
 
-def _kid_balances(db: Session) -> dict[int, int]:
-    """Return {kid_id: current_balance} for every kid.
+def _sum_by_kid(db: Session, column, kid_col, *where) -> dict[int, int]:
+    q = select(kid_col, func.coalesce(func.sum(column), 0)).group_by(kid_col)
+    for cond in where:
+        q = q.where(cond)
+    return dict(db.execute(q).all())
 
-    Only approved completions and redemptions count toward the balance —
-    pending requests haven't been awarded/spent yet, and denied rows
-    shouldn't affect anything. Deductions (which are always negative)
-    are summed into the spent side of the ledger.
+
+def _kid_balances(db: Session, kid_id: int | None = None) -> dict[int, int]:
+    """Return {kid_id: current_balance} (all kids, or just `kid_id`).
+
+    Only approved completions and redemptions count — pending requests
+    haven't been awarded/spent yet, and denied rows never count.
+    Deductions (always negative) are added, which subtracts them.
     """
-    earned_rows = db.execute(
-        select(models.ChoreCompletion.kid_id, func.coalesce(func.sum(models.ChoreCompletion.points_earned), 0))
-        .where(models.ChoreCompletion.status == models.STATUS_APPROVED)
-        .group_by(models.ChoreCompletion.kid_id)
-    ).all()
-    spent_rows = db.execute(
-        select(models.RewardRedemption.kid_id, func.coalesce(func.sum(models.RewardRedemption.points_spent), 0))
-        .where(models.RewardRedemption.status == models.STATUS_APPROVED)
-        .group_by(models.RewardRedemption.kid_id)
-    ).all()
-    deducted_rows = db.execute(
-        select(models.Deduction.kid_id, func.coalesce(func.sum(models.Deduction.points), 0))
-        .group_by(models.Deduction.kid_id)
-    ).all()
-    earned = {kid_id: total for kid_id, total in earned_rows}
-    spent = {kid_id: total for kid_id, total in spent_rows}
-    deducted = {kid_id: total for kid_id, total in deducted_rows}
+    C, R, D = models.ChoreCompletion, models.RewardRedemption, models.Deduction
+    only = (lambda col: [col == kid_id]) if kid_id is not None else (lambda col: [])
+    earned = _sum_by_kid(db, C.points_earned, C.kid_id, C.status == models.STATUS_APPROVED, *only(C.kid_id))
+    spent = _sum_by_kid(db, R.points_spent, R.kid_id, R.status == models.STATUS_APPROVED, *only(R.kid_id))
+    deducted = _sum_by_kid(db, D.points, D.kid_id, *only(D.kid_id))
     balances: dict[int, int] = defaultdict(int)
-    for kid_id, total in earned.items():
-        balances[kid_id] += total
-    for kid_id, total in spent.items():
-        balances[kid_id] -= total
-    for kid_id, total in deducted.items():
-        # `deductions.points` is always negative or zero, so this subtracts
-        balances[kid_id] += total
+    for k, v in earned.items():
+        balances[k] += v
+    for k, v in spent.items():
+        balances[k] -= v
+    for k, v in deducted.items():
+        balances[k] += v
     return dict(balances)
 
 
-def _kid_weekly_earned(db: Session) -> dict[int, int]:
-    """Sum of approved points earned per kid in the current (Mon-Sun) week."""
-    week_start_utc, week_end_utc = achievements.week_bounds()
-    rows = db.execute(
-        select(models.ChoreCompletion.kid_id, func.coalesce(func.sum(models.ChoreCompletion.points_earned), 0))
-        .where(models.ChoreCompletion.completed_at >= week_start_utc)
-        .where(models.ChoreCompletion.completed_at < week_end_utc)
-        .where(models.ChoreCompletion.status == models.STATUS_APPROVED)
-        .group_by(models.ChoreCompletion.kid_id)
-    ).all()
-    return {kid_id: total for kid_id, total in rows}
+def _kid_balance(db: Session, kid_id: int) -> int:
+    """One kid's current balance. Every balance check must use this so
+    deductions are never left out."""
+    return _kid_balances(db, kid_id).get(kid_id, 0)
 
 
-def _kid_weekly_spent(db: Session) -> dict[int, int]:
-    """Sum of approved points spent per kid in the current (Mon-Sun) week."""
-    week_start_utc, week_end_utc = achievements.week_bounds()
-    rows = db.execute(
-        select(models.RewardRedemption.kid_id, func.coalesce(func.sum(models.RewardRedemption.points_spent), 0))
-        .where(models.RewardRedemption.redeemed_at >= week_start_utc)
-        .where(models.RewardRedemption.redeemed_at < week_end_utc)
-        .where(models.RewardRedemption.status == models.STATUS_APPROVED)
-        .group_by(models.RewardRedemption.kid_id)
-    ).all()
-    return {kid_id: total for kid_id, total in rows}
+def _weekly_totals(db: Session) -> dict[str, dict[int, int]]:
+    """This week's (Mon-Sun, local) approved earned / spent and deductions per kid.
 
-
-def _kid_weekly_deducted(db: Session) -> dict[int, int]:
-    """Sum of deduction points per kid in the current (Mon-Sun) week.
-
-    Returns a non-positive number per kid (deductions.points is always
-    negative or zero). Used by the printable summary to show the week's
-    negative impact alongside earnings and redemptions.
+    `deducted` values are negative or zero.
     """
-    week_start_utc, week_end_utc = achievements.week_bounds()
-    rows = db.execute(
-        select(models.Deduction.kid_id, func.coalesce(func.sum(models.Deduction.points), 0))
-        .where(models.Deduction.created_at >= week_start_utc)
-        .where(models.Deduction.created_at < week_end_utc)
-        .group_by(models.Deduction.kid_id)
-    ).all()
-    return {kid_id: total for kid_id, total in rows}
+    start, end = achievements.week_bounds()
+    C, R, D = models.ChoreCompletion, models.RewardRedemption, models.Deduction
+    return {
+        "earned": _sum_by_kid(
+            db, C.points_earned, C.kid_id,
+            C.status == models.STATUS_APPROVED, C.completed_at >= start, C.completed_at < end,
+        ),
+        "spent": _sum_by_kid(
+            db, R.points_spent, R.kid_id,
+            R.status == models.STATUS_APPROVED, R.redeemed_at >= start, R.redeemed_at < end,
+        ),
+        "deducted": _sum_by_kid(db, D.points, D.kid_id, D.created_at >= start, D.created_at < end),
+    }
 
 
 def _leaderboard(db: Session) -> list[dict]:
@@ -315,20 +285,21 @@ def _leaderboard(db: Session) -> list[dict]:
     deductions (which are negative), so behavior deductions cost rank.
     The ranking resets every Monday; spending points never lowers a
     kid's rank. Kids with the same score share a rank (1, 1, 3), and
-    medals only go to kids whose score is above 0.
+    medals only go to kids whose score is above 0. Each row also carries
+    the week's earned / spent / deducted so the cards show the same
+    numbers the ranking uses, plus the kid's savings goal.
     """
-    kids = db.execute(select(models.Kid).order_by(models.Kid.name)).scalars().all()
+    kids = db.execute(
+        select(models.Kid).options(selectinload(models.Kid.goal_reward)).order_by(models.Kid.name)
+    ).scalars().all()
     balances = _kid_balances(db)
-    earned = _kid_weekly_earned(db)
-    deducted = _kid_weekly_deducted(db)
+    week = _weekly_totals(db)
+    earned, spent, deducted = week["earned"], week["spent"], week["deducted"]
 
     def score(kid_id: int) -> int:
         return earned.get(kid_id, 0) + deducted.get(kid_id, 0)
 
-    ranked = sorted(
-        kids,
-        key=lambda k: (-score(k.id), k.name.lower()),
-    )
+    ranked = sorted(kids, key=lambda k: (-score(k.id), k.name.lower()))
     medals = {1: "🥇", 2: "🥈", 3: "🥉"}
     result = []
     rank = 0
@@ -338,13 +309,16 @@ def _leaderboard(db: Session) -> list[dict]:
         if points != prev_score:
             rank = idx + 1
             prev_score = points
+        balance = balances.get(kid.id, 0)
         result.append(
             {
                 "kid": kid,
-                "balance": balances.get(kid.id, 0),
+                "balance": balance,
                 "weekly": points,
                 "weekly_earned": earned.get(kid.id, 0),
+                "weekly_spent": spent.get(kid.id, 0),
                 "weekly_deducted": deducted.get(kid.id, 0),
+                "goal": _goal_progress(kid, balance),
                 "rank": rank,
                 "medal": medals.get(rank) if points > 0 else None,
             }
@@ -352,28 +326,19 @@ def _leaderboard(db: Session) -> list[dict]:
     return result
 
 
-def _render(
-    request: Request,
-    template_name: str,
-    db: Session,
-    **context,
-) -> HTMLResponse:
-    """Render a template with the standard context (auth state, flashes)."""
-    base = {
-        "is_parent": is_authenticated(request),
-        "msg": request.query_params.get("msg"),
-        "error": request.query_params.get("error"),
+def _goal_progress(kid: models.Kid, balance: int) -> dict | None:
+    """Savings-goal progress for a kid, or None if no (active) goal is pinned."""
+    reward = kid.goal_reward
+    if reward is None or not reward.is_active:
+        return None
+    cost = max(reward.cost, 1)
+    return {
+        "reward": reward,
+        "have": max(balance, 0),
+        "cost": cost,
+        "percent": max(0, min(100, int(balance * 100 / cost))),
+        "remaining": max(cost - balance, 0),
     }
-    base.update(context)
-    return templates.TemplateResponse(request, template_name, base)
-
-
-def _redirect(path: str, msg: str | None = None, error: str | None = None) -> RedirectResponse:
-    # urlencode so "+", "&", "#" and "%" in names/messages survive the trip
-    qs = {k: v for k, v in (("msg", msg), ("error", error)) if v}
-    if qs:
-        path = f"{path}?{urlencode(qs)}"
-    return RedirectResponse(url=path, status_code=status.HTTP_303_SEE_OTHER)
 
 
 def _kid_pin_error(kid: models.Kid, given: str) -> str | None:
@@ -390,20 +355,51 @@ def _kid_pin_error(kid: models.Kid, given: str) -> str | None:
     wait = lockout_remaining(key)
     if wait:
         return f"Too many wrong PINs. Try again in {wait // 60 + 1} min, or ask a parent."
-    if not pin_matches(given, kid.pin):
+    if not verify_secret(given, kid.pin):
         record_failed_attempt(key)
         return "Wrong PIN. Ask a parent if you forgot it."
     clear_failed_attempts(key)
     return None
 
 
-def _kid_balance(db: Session, kid_id: int) -> int:
-    """One kid's current balance: approved earnings - approved spending + deductions.
+def _daily_done_today(db: Session, kid_id: int) -> set[int]:
+    """IDs of daily chores this kid already logged today (pending or approved)."""
+    start, end = achievements.day_bounds()
+    C = models.ChoreCompletion
+    return set(
+        db.execute(
+            select(C.chore_id)
+            .join(models.Chore, models.Chore.id == C.chore_id)
+            .where(C.kid_id == kid_id)
+            .where(models.Chore.is_daily.is_(True))
+            .where(C.status.in_((models.STATUS_PENDING, models.STATUS_APPROVED)))
+            .where(C.completed_at >= start, C.completed_at < end)
+        ).scalars().all()
+    )
 
-    Same math as the kid page; every balance check must use this so
-    deductions are never left out.
-    """
-    return _kid_balances(db).get(kid_id, 0)
+
+def _active_chores(db: Session) -> list[models.Chore]:
+    return list(
+        db.execute(
+            select(models.Chore)
+            .options(selectinload(models.Chore.category))
+            .where(models.Chore.is_active.is_(True))
+            .order_by(models.Chore.name)
+        ).scalars().all()
+    )
+
+
+def _active_rewards(db: Session) -> list[models.Reward]:
+    return list(
+        db.execute(
+            select(models.Reward).where(models.Reward.is_active.is_(True)).order_by(models.Reward.cost)
+        ).scalars().all()
+    )
+
+
+def _alert(background: BackgroundTasks, request: Request, kid: models.Kid, what: str, kind: str) -> None:
+    """Queue the pending-request alert (Pushover) after the response is sent."""
+    background.add_task(notify.alert_new_request, kid.name, what, kind, base_url(request))
 
 
 # ---------------------------------------------------------------------------
@@ -413,17 +409,7 @@ def _kid_balance(db: Session, kid_id: int) -> int:
 
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
-    leaderboard = _leaderboard(db)
-    weekly_earned = _kid_weekly_earned(db)
-    weekly_spent = _kid_weekly_spent(db)
-    return _render(
-        request,
-        "index.html",
-        db,
-        leaderboard=leaderboard,
-        weekly_earned=weekly_earned,
-        weekly_spent=weekly_spent,
-    )
+    return _render(request, "index.html", leaderboard=_leaderboard(db))
 
 
 @app.get("/embed/kids", response_class=HTMLResponse)
@@ -437,249 +423,205 @@ def embed_kids(request: Request, db: Session = Depends(get_db), theme: str = "li
     return _render(
         request,
         "embed_kids.html",
-        db,
         leaderboard=_leaderboard(db),
-        weekly_earned=_kid_weekly_earned(db),
-        weekly_spent=_kid_weekly_spent(db),
         theme="dark" if theme == "dark" else "light",
         refresh=min(max(refresh, 15), 3600),
     )
 
 
+_HISTORY_LIMIT = 200
+
+
 @app.get("/kid/{kid_id}", response_class=HTMLResponse)
 def kid_detail(kid_id: int, request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
-    kid = db.get(models.Kid, kid_id)
+    kid = db.execute(
+        select(models.Kid).options(selectinload(models.Kid.goal_reward)).where(models.Kid.id == kid_id)
+    ).scalar_one_or_none()
     if kid is None:
         raise HTTPException(status_code=404, detail="Kid not found")
-    completions = (
-        db.execute(
-            select(models.ChoreCompletion)
-            .where(models.ChoreCompletion.kid_id == kid_id)
-            .order_by(models.ChoreCompletion.completed_at.desc())
-            .limit(200)
-        )
-        .scalars()
-        .all()
-    )
-    redemptions = (
-        db.execute(
-            select(models.RewardRedemption)
-            .where(models.RewardRedemption.kid_id == kid_id)
-            .order_by(models.RewardRedemption.redeemed_at.desc())
-            .limit(200)
-        )
-        .scalars()
-        .all()
-    )
-    all_completions = (
-        db.execute(
-            select(models.ChoreCompletion).where(models.ChoreCompletion.kid_id == kid_id)
-        )
-        .scalars()
-        .all()
-    )
-    all_redemptions = (
-        db.execute(
-            select(models.RewardRedemption).where(models.RewardRedemption.kid_id == kid_id)
-        )
-        .scalars()
-        .all()
-    )
-    all_deductions = (
-        db.execute(
-            select(models.Deduction).where(models.Deduction.kid_id == kid_id)
-        )
-        .scalars()
-        .all()
-    )
-    balance = achievements.compute_balance(all_completions, all_redemptions, all_deductions)
-    streak = achievements.compute_streak(all_completions)
-    badges = achievements.compute_badges(all_completions, all_redemptions)
-    active_chores = (
-        db.execute(
-            select(models.Chore)
-            .where(models.Chore.is_active.is_(True))
-            .order_by(models.Chore.name)
-        )
-        .scalars()
-        .all()
-    )
-    active_rewards = (
-        db.execute(
-            select(models.Reward)
-            .where(models.Reward.is_active.is_(True))
-            .order_by(models.Reward.cost)
-        )
-        .scalars()
-        .all()
-    )
-    recent_deductions = (
-        db.execute(
-            select(models.Deduction)
-            .where(models.Deduction.kid_id == kid_id)
-            .order_by(models.Deduction.created_at.desc())
-            .limit(200)
-        )
-        .scalars()
-        .all()
-    )
 
-    # Create combined point history for display
+    # One load of the kid's full history (with chore/reward rows preloaded);
+    # balance, streak, badges, this-week totals and the timeline all use it.
+    completions = db.execute(
+        select(models.ChoreCompletion)
+        .options(selectinload(models.ChoreCompletion.chore))
+        .where(models.ChoreCompletion.kid_id == kid_id)
+        .order_by(models.ChoreCompletion.completed_at.desc())
+    ).scalars().all()
+    redemptions = db.execute(
+        select(models.RewardRedemption)
+        .options(selectinload(models.RewardRedemption.reward))
+        .where(models.RewardRedemption.kid_id == kid_id)
+        .order_by(models.RewardRedemption.redeemed_at.desc())
+    ).scalars().all()
+    deductions = db.execute(
+        select(models.Deduction)
+        .where(models.Deduction.kid_id == kid_id)
+        .order_by(models.Deduction.created_at.desc())
+    ).scalars().all()
+
+    balance = achievements.compute_balance(completions, redemptions, deductions)
+    days = achievements.done_days(completions)
+    streak = achievements.streak_from_days(days)
+    badges = achievements.compute_badges(completions, redemptions)
+
+    week_start, week_end = achievements.week_bounds()
+
+    def in_week(dt: datetime) -> bool:
+        return week_start <= (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)) < week_end
+
+    this_week = {
+        "earned": sum(c.points_earned or 0 for c in completions
+                      if c.status == models.STATUS_APPROVED and in_week(c.completed_at)),
+        "spent": sum(r.points_spent or 0 for r in redemptions
+                     if r.status == models.STATUS_APPROVED and in_week(r.redeemed_at)),
+        "deducted": sum(d.points for d in deductions if in_week(d.created_at)),
+    }
+    this_week["net"] = this_week["earned"] - this_week["spent"] + this_week["deducted"]
+
     point_history = []
-
-    # Add chore completions/earnings
-    for completion in completions:
+    for c in completions[:_HISTORY_LIMIT]:
         point_history.append({
-            'date': completion.completed_at,
-            'description': completion.chore.name if completion.chore else 'Unknown chore',
-            'points': completion.points_earned or 0,
-            'points_type': 'earned' if (completion.points_earned or 0) > 0 else 'spent',
-            'status': completion.status,
-            'note': completion.note,
-            'type': 'chore',
-            'denial_reason': completion.denial_reason,
-            'chore': completion.chore
+            "date": c.completed_at,
+            "description": c.chore.name if c.chore else "Unknown chore",
+            "points": c.points_earned or 0,
+            "points_type": "earned" if (c.points_earned or 0) > 0 else "spent",
+            "status": c.status,
+            "note": c.note,
+            "type": "chore",
+            "denial_reason": c.denial_reason,
+            "chore": c.chore,
         })
-
-    # Add reward redemptions/spendings
-    for redemption in redemptions:
+    for r in redemptions[:_HISTORY_LIMIT]:
         point_history.append({
-            'date': redemption.redeemed_at,
-            'description': redemption.reward.name if redemption.reward else 'Unknown reward',
-            'points': -(redemption.points_spent or 0),  # Negative for spending
-            'points_type': 'spent',
-            'status': redemption.status,
-            'note': redemption.note,
-            'type': 'reward',
-            'denial_reason': redemption.denial_reason,
-            'reward': redemption.reward
+            "date": r.redeemed_at,
+            "description": r.reward.name if r.reward else "Unknown reward",
+            "points": -(r.points_spent or 0),
+            "points_type": "spent",
+            "status": r.status,
+            "note": r.note,
+            "type": "reward",
+            "denial_reason": r.denial_reason,
+            "reward": r.reward,
         })
-
-    # Add deductions
-    for deduction in recent_deductions:
+    for d in deductions[:_HISTORY_LIMIT]:
         point_history.append({
-            'date': deduction.created_at,
-            'description': deduction.category or 'Behavior',
-            'points': deduction.points,  # Already negative
-            'points_type': 'spent',
-            'status': 'approved',  # Deductions are always approved/immediate
-            'note': deduction.reason,
-            'type': 'deduction',
-            'denial_reason': '',
-            'deduction': deduction
+            "date": d.created_at,
+            "description": d.category or "Behavior",
+            "points": d.points,
+            "points_type": "spent",
+            "status": "approved",  # deductions count immediately
+            "note": d.reason,
+            "type": "deduction",
+            "denial_reason": "",
+            "deduction": d,
         })
+    point_history.sort(key=lambda x: x["date"], reverse=True)
 
-    # Sort by date, most recent first
-    point_history.sort(key=lambda x: x['date'], reverse=True)
-
+    active_rewards = _active_rewards(db)
     return _render(
         request,
         "kid.html",
-        db,
         kid=kid,
-        completions=completions,
-        redemptions=redemptions,
-        deductions=recent_deductions,
         point_history=point_history,
         balance=balance,
         streak=streak,
         badges=badges,
-        lifetime_earned=achievements.compute_lifetime_earned(all_completions),
-        active_chores=active_chores,
+        lifetime_earned=achievements.compute_lifetime_earned(completions),
+        this_week=this_week,
+        goal=_goal_progress(kid, balance),
+        active_chores=_active_chores(db),
+        done_today=_daily_done_today(db, kid.id),
         active_rewards=active_rewards,
     )
 
 
+@app.post("/kid/{kid_id}/goal")
+def kid_set_goal(
+    kid_id: int,
+    reward_id: Annotated[int, Form()] = 0,
+    db: Session = Depends(get_db),
+) -> RedirectResponse:
+    """Kid-facing: pin a reward as the savings goal (0 clears it).
+
+    No PIN: a goal changes nothing but the kid's own progress bar.
+    """
+    kid = db.get(models.Kid, kid_id)
+    if kid is None:
+        return _redirect("/", error="Unknown kid.")
+    if reward_id:
+        reward = db.get(models.Reward, reward_id)
+        if reward is None or not reward.is_active:
+            return _redirect(f"/kid/{kid_id}", error="That reward isn't available right now.")
+        kid.goal_reward_id = reward.id
+        db.commit()
+        return _redirect(f"/kid/{kid_id}", msg=f"🎯 Saving up for {reward.emoji} {reward.name}!")
+    kid.goal_reward_id = None
+    db.commit()
+    return _redirect(f"/kid/{kid_id}", msg="Goal cleared.")
+
+
 @app.get("/chores", response_class=HTMLResponse)
 def chore_list(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
-    categories = (
-        db.execute(select(models.Category).order_by(models.Category.name)).scalars().all()
-    )
-    active_chores = (
-        db.execute(
-            select(models.Chore)
-            .where(models.Chore.is_active.is_(True))
-            .order_by(models.Chore.name)
-        )
-        .scalars()
-        .all()
-    )
-    # Group chores by category
+    categories = db.execute(select(models.Category).order_by(models.Category.name)).scalars().all()
     grouped: dict[int | None, list[models.Chore]] = defaultdict(list)
-    for chore in active_chores:
+    for chore in _active_chores(db):
         grouped[chore.category_id].append(chore)
-    return _render(
-        request,
-        "chores.html",
-        db,
-        categories=categories,
-        grouped_chores=grouped,
-    )
+    return _render(request, "chores.html", categories=categories, grouped_chores=grouped)
 
 
 @app.get("/rewards", response_class=HTMLResponse)
 def rewards_catalog(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
     """Public kid-facing rewards catalog. Printable via the in-page button."""
-    rewards = (
-        db.execute(
-            select(models.Reward)
-            .where(models.Reward.is_active.is_(True))
-            .order_by(models.Reward.cost)
-        )
-        .scalars()
-        .all()
-    )
-    return _render(request, "rewards_public.html", db, rewards=rewards)
+    return _render(request, "rewards_public.html", rewards=_active_rewards(db))
 
 
 @app.get("/print", response_class=HTMLResponse)
 def printable_summary(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
     kids = db.execute(select(models.Kid).order_by(models.Kid.name)).scalars().all()
-    balances = _kid_balances(db)
-    weekly_earned = _kid_weekly_earned(db)
-    weekly_spent = _kid_weekly_spent(db)
-    weekly_deducted = _kid_weekly_deducted(db)
-    week_start_utc, _ = achievements.week_bounds()
+    week = _weekly_totals(db)
+    week_start_utc, week_end_utc = achievements.week_bounds()
 
     # This-week activity per kid, oldest first
     this_week_completions: dict[int, list[models.ChoreCompletion]] = defaultdict(list)
-    rows = db.execute(
+    for c in db.execute(
         select(models.ChoreCompletion)
+        .options(selectinload(models.ChoreCompletion.chore))
         .where(models.ChoreCompletion.completed_at >= week_start_utc)
+        .where(models.ChoreCompletion.completed_at < week_end_utc)
         .where(models.ChoreCompletion.status == models.STATUS_APPROVED)
         .order_by(models.ChoreCompletion.completed_at.asc())
-    ).scalars().all()
-    for c in rows:
+    ).scalars():
         this_week_completions[c.kid_id].append(c)
 
     this_week_redemptions: dict[int, list[models.RewardRedemption]] = defaultdict(list)
-    rows = db.execute(
+    for r in db.execute(
         select(models.RewardRedemption)
+        .options(selectinload(models.RewardRedemption.reward))
         .where(models.RewardRedemption.redeemed_at >= week_start_utc)
+        .where(models.RewardRedemption.redeemed_at < week_end_utc)
         .where(models.RewardRedemption.status == models.STATUS_APPROVED)
         .order_by(models.RewardRedemption.redeemed_at.asc())
-    ).scalars().all()
-    for r in rows:
+    ).scalars():
         this_week_redemptions[r.kid_id].append(r)
 
     this_week_deductions: dict[int, list[models.Deduction]] = defaultdict(list)
-    rows = db.execute(
+    for d in db.execute(
         select(models.Deduction)
         .where(models.Deduction.created_at >= week_start_utc)
+        .where(models.Deduction.created_at < week_end_utc)
         .order_by(models.Deduction.created_at.asc())
-    ).scalars().all()
-    for d in rows:
+    ).scalars():
         this_week_deductions[d.kid_id].append(d)
 
     return _render(
         request,
         "print.html",
-        db,
         kids=kids,
-        balances=balances,
-        weekly_earned=weekly_earned,
-        weekly_spent=weekly_spent,
-        weekly_deducted=weekly_deducted,
+        balances=_kid_balances(db),
+        weekly_earned=week["earned"],
+        weekly_spent=week["spent"],
+        weekly_deducted=week["deducted"],
         this_week_completions=this_week_completions,
         this_week_redemptions=this_week_redemptions,
         this_week_deductions=this_week_deductions,
@@ -691,15 +633,23 @@ def printable_summary(request: Request, db: Session = Depends(get_db)) -> HTMLRe
 # ---------------------------------------------------------------------------
 
 
+def _safe_next(next_path: str) -> str:
+    """Only allow local paths as a post-login target (no open redirect)."""
+    if next_path.startswith("/") and not next_path.startswith("//") and "\\" not in next_path:
+        return next_path
+    return "/parent"
+
+
 @app.get("/login", response_class=HTMLResponse)
-def login_form(request: Request) -> HTMLResponse:
-    return _render(request, "login.html", db=None)  # type: ignore[arg-type]
+def login_form(request: Request, next: str = "/parent") -> HTMLResponse:  # noqa: A002 - query name
+    return _render(request, "login.html", next=_safe_next(next))
 
 
 @app.post("/login")
 def login_submit(
     request: Request,
     pin: Annotated[str, Form()],
+    next: Annotated[str, Form()] = "/parent",  # noqa: A002 - form field name
 ) -> RedirectResponse:
     key = f"login:{client_ip(request)}"
     wait = lockout_remaining(key)
@@ -712,7 +662,7 @@ def login_submit(
 
     clear_failed_attempts(key)
     request.session[SESSION_KEY] = True
-    return _redirect("/parent", msg="Welcome back, parent!")
+    return _redirect(_safe_next(next), msg="Welcome back, parent!")
 
 
 @app.get("/logout")
@@ -738,54 +688,35 @@ def _require_parent_or_redirect(request: Request) -> None:
 @app.get("/parent", response_class=HTMLResponse, dependencies=[Depends(_require_parent_or_redirect)])
 def parent_dashboard(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
     kids = db.execute(select(models.Kid).order_by(models.Kid.name)).scalars().all()
-    active_chores = (
-        db.execute(
-            select(models.Chore)
-            .where(models.Chore.is_active.is_(True))
-            .order_by(models.Chore.name)
-        )
-        .scalars()
-        .all()
-    )
-    active_rewards = (
-        db.execute(
-            select(models.Reward)
-            .where(models.Reward.is_active.is_(True))
-            .order_by(models.Reward.cost)
-        )
-        .scalars()
-        .all()
-    )
-    balances = _kid_balances(db)
-    pending_completions = (
-        db.execute(
-            select(models.ChoreCompletion)
-            .where(models.ChoreCompletion.status == models.STATUS_PENDING)
-            .order_by(models.ChoreCompletion.completed_at.asc())
-        )
-        .scalars()
-        .all()
-    )
-    pending_redemptions = (
-        db.execute(
-            select(models.RewardRedemption)
-            .where(models.RewardRedemption.status == models.STATUS_PENDING)
-            .order_by(models.RewardRedemption.redeemed_at.asc())
-        )
-        .scalars()
-        .all()
-    )
+    pending_completions = db.execute(
+        select(models.ChoreCompletion)
+        .options(selectinload(models.ChoreCompletion.kid), selectinload(models.ChoreCompletion.chore))
+        .where(models.ChoreCompletion.status == models.STATUS_PENDING)
+        .order_by(models.ChoreCompletion.completed_at.asc())
+    ).scalars().all()
+    pending_redemptions = db.execute(
+        select(models.RewardRedemption)
+        .options(selectinload(models.RewardRedemption.kid), selectinload(models.RewardRedemption.reward))
+        .where(models.RewardRedemption.status == models.STATUS_PENDING)
+        .order_by(models.RewardRedemption.redeemed_at.asc())
+    ).scalars().all()
     return _render(
         request,
         "parent.html",
-        db,
         kids=kids,
-        active_chores=active_chores,
-        active_rewards=active_rewards,
-        balances=balances,
+        active_chores=_active_chores(db),
+        active_rewards=_active_rewards(db),
+        balances=_kid_balances(db),
         pending_completions=pending_completions,
         pending_redemptions=pending_redemptions,
     )
+
+
+def _daily_block(db: Session, kid: models.Kid, chore: models.Chore) -> str | None:
+    """Error text if this daily chore was already logged by this kid today."""
+    if chore.is_daily and chore.id in _daily_done_today(db, kid.id):
+        return f"'{chore.name}' is a daily chore and {kid.name} already logged it today."
+    return None
 
 
 @app.post("/parent/complete-chore", dependencies=[Depends(_require_parent_or_redirect)])
@@ -795,6 +726,7 @@ def parent_complete_chore(
     chore_id: Annotated[int, Form()],
     note: Annotated[str, Form()] = "",
     points_override: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
     """Parent marks a chore complete for a kid (no kid request involved).
 
@@ -806,49 +738,52 @@ def parent_complete_chore(
 
     `points_override` is taken as a string so an empty field is treated
     as "use the chore's default" rather than a FastAPI 422.
+
+    Daily chores already logged today are refused unless the parent gives
+    an explicit points override (a deliberate extra award).
     """
-    db = SessionLocal()
-    try:
-        chore = db.get(models.Chore, chore_id)
-        kid = db.get(models.Kid, kid_id)
-        if not chore or not chore.is_active:
-            return _redirect("/parent", error="That chore isn't available right now.")
-        if not kid:
-            return _redirect("/parent", error="Unknown kid.")
-        override_val: Optional[int]
-        if points_override.strip() == "":
-            override_val = None
-        else:
-            try:
-                override_val = int(points_override)
-            except ValueError:
-                return _redirect(
-                    "/parent",
-                    error="Points override must be a whole number, or blank.",
-                )
-        actual_points = (
-            max(0, override_val) if override_val is not None else chore.points
-        )
-        db.add(
-            models.ChoreCompletion(
-                kid_id=kid.id,
-                chore_id=chore.id,
-                points_earned=actual_points,
-                note=note.strip(),
-                status=models.STATUS_APPROVED,
+    chore = db.get(models.Chore, chore_id)
+    kid = db.get(models.Kid, kid_id)
+    if not chore or not chore.is_active:
+        return _redirect("/parent", error="That chore isn't available right now.")
+    if not kid:
+        return _redirect("/parent", error="Unknown kid.")
+    override_val: Optional[int]
+    if points_override.strip() == "":
+        override_val = None
+    else:
+        try:
+            override_val = int(points_override)
+        except ValueError:
+            return _redirect(
+                "/parent",
+                error="Points override must be a whole number, or blank.",
             )
+    if override_val is None:
+        blocked = _daily_block(db, kid, chore)
+        if blocked:
+            return _redirect("/parent", error=blocked + " Enter a points override to award it again anyway.")
+    actual_points = (
+        max(0, override_val) if override_val is not None else chore.points
+    )
+    db.add(
+        models.ChoreCompletion(
+            kid_id=kid.id,
+            chore_id=chore.id,
+            points_earned=actual_points,
+            note=note.strip(),
+            status=models.STATUS_APPROVED,
         )
-        db.commit()
-        msg = f"🎉 {kid.name} earned {actual_points} points for '{chore.name}'!"
-        if override_val is not None and override_val != chore.points:
-            msg += f" (override; default was {chore.points})"
-        return _redirect("/parent", msg=msg)
-    finally:
-        db.close()
+    )
+    db.commit()
+    msg = f"🎉 {kid.name} earned {actual_points} points for '{chore.name}'!"
+    if override_val is not None and override_val != chore.points:
+        msg += f" (override; default was {chore.points})"
+    return _redirect("/parent", msg=msg)
 
 
 @app.post("/parent/undo-completion/{completion_id}", dependencies=[Depends(_require_parent_or_redirect)])
-def parent_undo_completion(completion_id: int) -> RedirectResponse:
+def parent_undo_completion(completion_id: int, db: Session = Depends(get_db)) -> RedirectResponse:
     """Undo a chore completion that was already approved (or awarded directly
     by the parent). Marks the row as `denied` with a reason so the audit
     trail is preserved — we don't delete the row, the kid's history stays
@@ -858,73 +793,63 @@ def parent_undo_completion(completion_id: int) -> RedirectResponse:
     denied (which keeps the same row) rather than undone, and denied
     rows have nothing to undo.
     """
-    db = SessionLocal()
-    try:
-        c = db.get(models.ChoreCompletion, completion_id)
-        if not c:
-            return _redirect("/parent/history", error="That entry is gone.")
-        if c.status != models.STATUS_APPROVED:
-            return _redirect(
-                "/parent/history",
-                error="Only approved completions can be undone.",
-            )
-        chore = db.get(models.Chore, c.chore_id)
-        chore_name = chore.name if chore else "(deleted chore)"
-        c.status = models.STATUS_DENIED
-        c.denial_reason = "Undone by parent"
-        c.points_earned = 0
-        db.commit()
+    c = db.get(models.ChoreCompletion, completion_id)
+    if not c:
+        return _redirect("/parent/history", error="That entry is gone.")
+    if c.status != models.STATUS_APPROVED:
         return _redirect(
             "/parent/history",
-            msg=f"↩️ Undid '{chore_name}' — points removed from {c.kid.name}.",
+            error="Only approved completions can be undone.",
         )
-    finally:
-        db.close()
+    chore = db.get(models.Chore, c.chore_id)
+    chore_name = chore.name if chore else "(deleted chore)"
+    c.status = models.STATUS_DENIED
+    c.denial_reason = "Undone by parent"
+    c.points_earned = 0
+    db.commit()
+    return _redirect(
+        "/parent/history",
+        msg=f"↩️ Undid '{chore_name}' — points removed from {c.kid.name}.",
+    )
 
 
 @app.post("/parent/undo-redemption/{redemption_id}", dependencies=[Depends(_require_parent_or_redirect)])
-def parent_undo_redemption(redemption_id: int) -> RedirectResponse:
-    """Undo a reward redemption.
+def parent_undo_redemption(redemption_id: int, db: Session = Depends(get_db)) -> RedirectResponse:
+    """Undo a reward redemption (approved or pending).
 
-    Approved redemptions are deleted (the kid's balance is restored).
-    Pending redemptions are marked as 'denied' so the audit trail is
-    preserved. Denied redemptions have nothing to undo.
+    Like chore undo, the row is kept and marked `denied` ("Undone by
+    parent") with points_spent=0, so the audit trail survives and the
+    balance is restored. Denied redemptions have nothing to undo.
     """
-    db = SessionLocal()
-    try:
-        r = db.get(models.RewardRedemption, redemption_id)
-        if not r:
-            return _redirect("/parent/history", error="That entry is gone.")
-        if r.status == models.STATUS_DENIED:
-            return _redirect(
-                "/parent/history",
-                error="That redemption is already undone.",
-            )
-        reward = db.get(models.Reward, r.reward_id)
-        reward_name = reward.name if reward else "(deleted reward)"
-        kid_name = r.kid.name
-        if r.status == models.STATUS_PENDING:
-            r.status = models.STATUS_DENIED
-            r.denial_reason = "Undone by parent"
-            r.points_spent = 0
-            db.commit()
-            return _redirect(
-                "/parent/history",
-                msg=f"↩️ Undid pending redemption of '{reward_name}' for {kid_name}.",
-            )
-        # Approved: delete the row to restore the balance
-        restored = r.points_spent or 0
-        db.delete(r)
-        db.commit()
+    r = db.get(models.RewardRedemption, redemption_id)
+    if not r:
+        return _redirect("/parent/history", error="That entry is gone.")
+    if r.status == models.STATUS_DENIED:
         return _redirect(
             "/parent/history",
-            msg=(
-                f"↩️ Undid redemption of '{reward_name}' — "
-                f"{restored} points restored to {kid_name}."
-            ),
+            error="That redemption is already undone.",
         )
-    finally:
-        db.close()
+    reward = db.get(models.Reward, r.reward_id)
+    reward_name = reward.name if reward else "(deleted reward)"
+    kid_name = r.kid.name
+    was_pending = r.status == models.STATUS_PENDING
+    restored = r.points_spent or 0
+    r.status = models.STATUS_DENIED
+    r.denial_reason = "Undone by parent"
+    r.points_spent = 0
+    db.commit()
+    if was_pending:
+        return _redirect(
+            "/parent/history",
+            msg=f"↩️ Undid pending redemption of '{reward_name}' for {kid_name}.",
+        )
+    return _redirect(
+        "/parent/history",
+        msg=(
+            f"↩️ Undid redemption of '{reward_name}' — "
+            f"{restored} points restored to {kid_name}."
+        ),
+    )
 
 
 @app.post("/parent/redeem", dependencies=[Depends(_require_parent_or_redirect)])
@@ -934,6 +859,7 @@ def parent_redeem(
     reward_id: Annotated[int, Form()],
     note: Annotated[str, Form()] = "",
     cost_override: Annotated[Optional[int], Form()] = None,
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
     """Redeem a reward for a kid.
 
@@ -943,50 +869,46 @@ def parent_redeem(
     redemption row so future reward-cost edits don't rewrite history.
     Falls back to `reward.cost` when not provided.
     """
-    db = SessionLocal()
-    try:
-        reward = db.get(models.Reward, reward_id)
-        kid = db.get(models.Kid, kid_id)
-        if not reward or not reward.is_active:
-            return _redirect("/parent", error="That reward isn't available right now.")
-        if not kid:
-            return _redirect("/parent", error="Unknown kid.")
+    reward = db.get(models.Reward, reward_id)
+    kid = db.get(models.Kid, kid_id)
+    if not reward or not reward.is_active:
+        return _redirect("/parent", error="That reward isn't available right now.")
+    if not kid:
+        return _redirect("/parent", error="Unknown kid.")
 
-        # Use the override if provided, otherwise the reward's default cost.
-        # The override is clamped to at least 1 (no negative or zero redemptions)
-        # and at most the kid's current balance (can't spend more than they have).
-        effective_cost = cost_override if cost_override is not None else reward.cost
-        effective_cost = max(1, effective_cost)
+    # Use the override if provided, otherwise the reward's default cost.
+    # The override is clamped to at least 1 (no negative or zero redemptions)
+    # and at most the kid's current balance (can't spend more than they have).
+    effective_cost = cost_override if cost_override is not None else reward.cost
+    effective_cost = max(1, effective_cost)
 
-        # Check balance first (including deductions)
-        balance = _kid_balance(db, kid.id)
-        if balance < effective_cost:
-            return _redirect(
-                "/parent",
-                error=(
-                    f"❌ {kid.name} only has {balance} points — "
-                    f"needs {effective_cost} for '{reward.name}'."
-                ),
-            )
-        db.add(
-            models.RewardRedemption(
-                kid_id=kid.id,
-                reward_id=reward.id,
-                points_spent=effective_cost,
-                note=note.strip(),
-            )
+    # Check balance first (including deductions)
+    balance = _kid_balance(db, kid.id)
+    if balance < effective_cost:
+        return _redirect(
+            "/parent",
+            error=(
+                f"❌ {kid.name} only has {balance} points — "
+                f"needs {effective_cost} for '{reward.name}'."
+            ),
         )
-        db.commit()
-        if cost_override is not None and cost_override != reward.cost:
-            msg = (
-                f"🎁 {kid.name} redeemed '{reward.name}' for {effective_cost} points "
-                f"(override; default was {reward.cost})!"
-            )
-        else:
-            msg = f"🎁 {kid.name} redeemed '{reward.name}' for {effective_cost} points!"
-        return _redirect("/parent", msg=msg)
-    finally:
-        db.close()
+    db.add(
+        models.RewardRedemption(
+            kid_id=kid.id,
+            reward_id=reward.id,
+            points_spent=effective_cost,
+            note=note.strip(),
+        )
+    )
+    db.commit()
+    if cost_override is not None and cost_override != reward.cost:
+        msg = (
+            f"🎁 {kid.name} redeemed '{reward.name}' for {effective_cost} points "
+            f"(override; default was {reward.cost})!"
+        )
+    else:
+        msg = f"🎁 {kid.name} redeemed '{reward.name}' for {effective_cost} points!"
+    return _redirect("/parent", msg=msg)
 
 
 # ----- Chore approval workflow -----
@@ -994,10 +916,13 @@ def parent_redeem(
 
 @app.post("/kid/{kid_id}/request-chore")
 def kid_request_chore(
+    request: Request,
+    background: BackgroundTasks,
     kid_id: int,
     chore_id: Annotated[int, Form()],
     note: Annotated[str, Form()] = "",
     kid_pin: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
     """Kid-facing: log a pending chore completion for a parent to approve.
 
@@ -1006,45 +931,47 @@ def kid_request_chore(
     A parent then approves from `/parent`, where they can also override
     the chore's default points to reward extra effort.
     """
-    db = SessionLocal()
-    try:
-        kid = db.get(models.Kid, kid_id)
-        if not kid:
-            return _redirect("/", error="Unknown kid.")
+    kid = db.get(models.Kid, kid_id)
+    if not kid:
+        return _redirect("/", error="Unknown kid.")
 
-        pin_error = _kid_pin_error(kid, kid_pin)
-        if pin_error:
-            return _redirect(f"/kid/{kid_id}", error=pin_error)
+    pin_error = _kid_pin_error(kid, kid_pin)
+    if pin_error:
+        return _redirect(f"/kid/{kid_id}", error=pin_error)
 
-        chore = db.get(models.Chore, chore_id)
-        if not chore or not chore.is_active:
-            return _redirect(
-                f"/kid/{kid_id}", error="That chore isn't available right now."
-            )
-        db.add(
-            models.ChoreCompletion(
-                kid_id=kid.id,
-                chore_id=chore.id,
-                points_earned=0,  # real value is captured on approval
-                note=note.strip(),
-                status=models.STATUS_PENDING,
-            )
-        )
-        db.commit()
+    chore = db.get(models.Chore, chore_id)
+    if not chore or not chore.is_active:
         return _redirect(
-            f"/kid/{kid_id}",
-            msg=f"⏳ '{chore.name}' sent to a parent for approval!",
+            f"/kid/{kid_id}", error="That chore isn't available right now."
         )
-    finally:
-        db.close()
+    if chore.is_daily and chore.id in _daily_done_today(db, kid.id):
+        return _redirect(f"/kid/{kid_id}", error=f"You already did '{chore.name}' today. It's a daily chore!")
+    db.add(
+        models.ChoreCompletion(
+            kid_id=kid.id,
+            chore_id=chore.id,
+            points_earned=0,  # real value is captured on approval
+            note=note.strip(),
+            status=models.STATUS_PENDING,
+        )
+    )
+    db.commit()
+    _alert(background, request, kid, chore.name, "chore")
+    return _redirect(
+        f"/kid/{kid_id}",
+        msg=f"⏳ '{chore.name}' sent to a parent for approval!",
+    )
 
 
 @app.post("/kid/{kid_id}/request-reward")
 def kid_request_reward(
+    request: Request,
+    background: BackgroundTasks,
     kid_id: int,
     reward_id: Annotated[int, Form()],
     note: Annotated[str, Form()] = "",
     kid_pin: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
     """Kid-facing: log a pending reward redemption for a parent to approve.
 
@@ -1058,37 +985,34 @@ def kid_request_reward(
     earn more before the parent reviews. The parent dashboard shows the
     kid's current balance so they can decide.
     """
-    db = SessionLocal()
-    try:
-        kid = db.get(models.Kid, kid_id)
-        if not kid:
-            return _redirect("/", error="Unknown kid.")
+    kid = db.get(models.Kid, kid_id)
+    if not kid:
+        return _redirect("/", error="Unknown kid.")
 
-        pin_error = _kid_pin_error(kid, kid_pin)
-        if pin_error:
-            return _redirect(f"/kid/{kid_id}", error=pin_error)
+    pin_error = _kid_pin_error(kid, kid_pin)
+    if pin_error:
+        return _redirect(f"/kid/{kid_id}", error=pin_error)
 
-        reward = db.get(models.Reward, reward_id)
-        if not reward or not reward.is_active:
-            return _redirect(
-                f"/kid/{kid_id}", error="That reward isn't available right now."
-            )
-        db.add(
-            models.RewardRedemption(
-                kid_id=kid.id,
-                reward_id=reward.id,
-                points_spent=0,  # real cost is captured on approval
-                note=note.strip(),
-                status=models.STATUS_PENDING,
-            )
-        )
-        db.commit()
+    reward = db.get(models.Reward, reward_id)
+    if not reward or not reward.is_active:
         return _redirect(
-            f"/kid/{kid_id}",
-            msg=f"⏳ '{reward.name}' sent to a parent for approval!",
+            f"/kid/{kid_id}", error="That reward isn't available right now."
         )
-    finally:
-        db.close()
+    db.add(
+        models.RewardRedemption(
+            kid_id=kid.id,
+            reward_id=reward.id,
+            points_spent=0,  # real cost is captured on approval
+            note=note.strip(),
+            status=models.STATUS_PENDING,
+        )
+    )
+    db.commit()
+    _alert(background, request, kid, reward.name, "reward")
+    return _redirect(
+        f"/kid/{kid_id}",
+        msg=f"⏳ '{reward.name}' sent to a parent for approval!",
+    )
 
 
 @app.post(
@@ -1098,6 +1022,7 @@ def kid_request_reward(
 def parent_approve_completion(
     completion_id: int,
     points_override: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
     """Approve a pending chore request. Captures the awarded point value
     into the completion row (so future chore edits don't rewrite history)
@@ -1109,41 +1034,37 @@ def parent_approve_completion(
     to >= 0. Taken as a string so an empty field means "use default"
     rather than a FastAPI 422.
     """
-    db = SessionLocal()
-    try:
-        c = db.get(models.ChoreCompletion, completion_id)
-        if not c:
-            return _redirect("/parent", error="That request is gone.")
-        if c.status != models.STATUS_PENDING:
-            return _redirect("/parent", error="Already handled.")
-        chore = db.get(models.Chore, c.chore_id)
-        if not chore:
-            return _redirect("/parent", error="That chore is gone.")
-        override_val: Optional[int]
-        if points_override.strip() == "":
-            override_val = None
-        else:
-            try:
-                override_val = int(points_override)
-            except ValueError:
-                return _redirect(
-                    "/parent",
-                    error="Points override must be a whole number, or blank.",
-                )
-        actual_points = (
-            max(0, override_val) if override_val is not None else chore.points
-        )
-        c.status = models.STATUS_APPROVED
-        c.points_earned = actual_points
-        c.completed_at = _utcnow()
-        c.denial_reason = ""
-        db.commit()
-        msg = f"🎉 {c.kid.name} earned {actual_points} points for '{chore.name}'!"
-        if override_val is not None and override_val != chore.points:
-            msg += f" (override; default was {chore.points})"
-        return _redirect("/parent", msg=msg)
-    finally:
-        db.close()
+    c = db.get(models.ChoreCompletion, completion_id)
+    if not c:
+        return _redirect("/parent", error="That request is gone.")
+    if c.status != models.STATUS_PENDING:
+        return _redirect("/parent", error="Already handled.")
+    chore = db.get(models.Chore, c.chore_id)
+    if not chore:
+        return _redirect("/parent", error="That chore is gone.")
+    override_val: Optional[int]
+    if points_override.strip() == "":
+        override_val = None
+    else:
+        try:
+            override_val = int(points_override)
+        except ValueError:
+            return _redirect(
+                "/parent",
+                error="Points override must be a whole number, or blank.",
+            )
+    actual_points = (
+        max(0, override_val) if override_val is not None else chore.points
+    )
+    c.status = models.STATUS_APPROVED
+    c.points_earned = actual_points
+    c.completed_at = _utcnow()
+    c.denial_reason = ""
+    db.commit()
+    msg = f"🎉 {c.kid.name} earned {actual_points} points for '{chore.name}'!"
+    if override_val is not None and override_val != chore.points:
+        msg += f" (override; default was {chore.points})"
+    return _redirect("/parent", msg=msg)
 
 
 @app.post(
@@ -1153,27 +1074,24 @@ def parent_approve_completion(
 def parent_deny_completion(
     completion_id: int,
     reason: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
     """Deny a pending chore request. Stores the reason so the kid sees
     feedback on their timeline.
     """
-    db = SessionLocal()
-    try:
-        c = db.get(models.ChoreCompletion, completion_id)
-        if not c:
-            return _redirect("/parent", error="That request is gone.")
-        if c.status != models.STATUS_PENDING:
-            return _redirect("/parent", error="Already handled.")
-        c.status = models.STATUS_DENIED
-        c.denial_reason = reason.strip()
-        c.points_earned = 0
-        db.commit()
-        return _redirect(
-            "/parent",
-            msg=f"Marked '{c.chore.name}' as not done.",
-        )
-    finally:
-        db.close()
+    c = db.get(models.ChoreCompletion, completion_id)
+    if not c:
+        return _redirect("/parent", error="That request is gone.")
+    if c.status != models.STATUS_PENDING:
+        return _redirect("/parent", error="Already handled.")
+    c.status = models.STATUS_DENIED
+    c.denial_reason = reason.strip()
+    c.points_earned = 0
+    db.commit()
+    return _redirect(
+        "/parent",
+        msg=f"Marked '{c.chore.name}' as not done.",
+    )
 
 
 # ----- Reward redemption request workflow (kid-initiated) -----
@@ -1199,10 +1117,7 @@ def kid_redeem_form(
         raise HTTPException(status_code=404, detail="Reward not found")
     kids = db.execute(select(models.Kid).order_by(models.Kid.name)).scalars().all()
     balances = _kid_balances(db)
-    return _render(
-        request,
-        "reward.html",
-        db,
+    return _render(request, "reward.html",
         reward=reward,
         kids=kids,
         balances=balances,
@@ -1211,10 +1126,13 @@ def kid_redeem_form(
 
 @app.post("/reward/{reward_id}/request")
 def kid_request_redemption(
+    request: Request,
+    background: BackgroundTasks,
     reward_id: int,
     kid_id: Annotated[int, Form()],
     note: Annotated[str, Form()] = "",
     kid_pin: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
     """Kid-facing: log a pending reward redemption for a parent to approve.
 
@@ -1228,80 +1146,73 @@ def kid_request_redemption(
     earn more before the parent reviews. The parent dashboard shows the
     kid's current balance so they can decide.
     """
-    db = SessionLocal()
-    try:
-        kid = db.get(models.Kid, kid_id)
-        if not kid:
-            return _redirect("/rewards", error="Unknown kid.")
+    kid = db.get(models.Kid, kid_id)
+    if not kid:
+        return _redirect("/rewards", error="Unknown kid.")
 
-        pin_error = _kid_pin_error(kid, kid_pin)
-        if pin_error:
-            return _redirect(f"/reward/{reward_id}", error=pin_error)
+    pin_error = _kid_pin_error(kid, kid_pin)
+    if pin_error:
+        return _redirect(f"/reward/{reward_id}", error=pin_error)
 
-        reward = db.get(models.Reward, reward_id)
-        if not reward or not reward.is_active:
-            return _redirect("/rewards", error="That reward isn't available right now.")
-        db.add(
-            models.RewardRedemption(
-                kid_id=kid.id,
-                reward_id=reward.id,
-                points_spent=0,  # real cost is captured on approval
-                note=note.strip(),
-                status=models.STATUS_PENDING,
-            )
+    reward = db.get(models.Reward, reward_id)
+    if not reward or not reward.is_active:
+        return _redirect("/rewards", error="That reward isn't available right now.")
+    db.add(
+        models.RewardRedemption(
+            kid_id=kid.id,
+            reward_id=reward.id,
+            points_spent=0,  # real cost is captured on approval
+            note=note.strip(),
+            status=models.STATUS_PENDING,
         )
-        db.commit()
-        return _redirect(
-            f"/kid/{kid.id}",
-            msg=f"⏳ '{reward.name}' sent to a parent for approval!",
-        )
-    finally:
-        db.close()
+    )
+    db.commit()
+    _alert(background, request, kid, reward.name, "reward")
+    return _redirect(
+        f"/kid/{kid.id}",
+        msg=f"⏳ '{reward.name}' sent to a parent for approval!",
+    )
 
 
 @app.post(
     "/parent/approve-redemption/{redemption_id}",
     dependencies=[Depends(_require_parent_or_redirect)],
 )
-def parent_approve_redemption(redemption_id: int) -> RedirectResponse:
+def parent_approve_redemption(redemption_id: int, db: Session = Depends(get_db)) -> RedirectResponse:
     """Approve a pending reward redemption. Captures the cost into the
     row (so future reward edits don't rewrite history) and stamps the
     approval as the redemption time. Re-checks the kid's current
     balance so an over-redemption can't sneak through.
     """
-    db = SessionLocal()
-    try:
-        r = db.get(models.RewardRedemption, redemption_id)
-        if not r:
-            return _redirect("/parent", error="That request is gone.")
-        if r.status != models.STATUS_PENDING:
-            return _redirect("/parent", error="Already handled.")
-        reward = db.get(models.Reward, r.reward_id)
-        if not reward:
-            return _redirect("/parent", error="That reward is gone.")
-        # Re-compute the kid's balance from the current state. Pending
-        # redemptions are NOT subtracted yet, so the parent can approve
-        # them in any order as long as each fits. Deductions count.
-        balance = _kid_balance(db, r.kid_id)
-        if balance < reward.cost:
-            return _redirect(
-                "/parent",
-                error=(
-                    f"❌ {r.kid.name} only has {balance} points — "
-                    f"needs {reward.cost} for '{reward.name}'."
-                ),
-            )
-        r.status = models.STATUS_APPROVED
-        r.points_spent = reward.cost
-        r.redeemed_at = _utcnow()
-        r.denial_reason = ""
-        db.commit()
+    r = db.get(models.RewardRedemption, redemption_id)
+    if not r:
+        return _redirect("/parent", error="That request is gone.")
+    if r.status != models.STATUS_PENDING:
+        return _redirect("/parent", error="Already handled.")
+    reward = db.get(models.Reward, r.reward_id)
+    if not reward:
+        return _redirect("/parent", error="That reward is gone.")
+    # Re-compute the kid's balance from the current state. Pending
+    # redemptions are NOT subtracted yet, so the parent can approve
+    # them in any order as long as each fits. Deductions count.
+    balance = _kid_balance(db, r.kid_id)
+    if balance < reward.cost:
         return _redirect(
             "/parent",
-            msg=f"🎁 {r.kid.name} redeemed '{reward.name}' for {reward.cost} points!",
+            error=(
+                f"❌ {r.kid.name} only has {balance} points — "
+                f"needs {reward.cost} for '{reward.name}'."
+            ),
         )
-    finally:
-        db.close()
+    r.status = models.STATUS_APPROVED
+    r.points_spent = reward.cost
+    r.redeemed_at = _utcnow()
+    r.denial_reason = ""
+    db.commit()
+    return _redirect(
+        "/parent",
+        msg=f"🎁 {r.kid.name} redeemed '{reward.name}' for {reward.cost} points!",
+    )
 
 
 @app.post(
@@ -1311,27 +1222,24 @@ def parent_approve_redemption(redemption_id: int) -> RedirectResponse:
 def parent_deny_redemption(
     redemption_id: int,
     reason: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
     """Deny a pending reward redemption. Stores the reason so the kid
     sees feedback on their timeline.
     """
-    db = SessionLocal()
-    try:
-        r = db.get(models.RewardRedemption, redemption_id)
-        if not r:
-            return _redirect("/parent", error="That request is gone.")
-        if r.status != models.STATUS_PENDING:
-            return _redirect("/parent", error="Already handled.")
-        r.status = models.STATUS_DENIED
-        r.denial_reason = reason.strip()
-        r.points_spent = 0
-        db.commit()
-        return _redirect(
-            "/parent",
-            msg=f"Marked '{r.reward.name}' redemption as not done.",
-        )
-    finally:
-        db.close()
+    r = db.get(models.RewardRedemption, redemption_id)
+    if not r:
+        return _redirect("/parent", error="That request is gone.")
+    if r.status != models.STATUS_PENDING:
+        return _redirect("/parent", error="Already handled.")
+    r.status = models.STATUS_DENIED
+    r.denial_reason = reason.strip()
+    r.points_spent = 0
+    db.commit()
+    return _redirect(
+        "/parent",
+        msg=f"Marked '{r.reward.name}' redemption as not done.",
+    )
 
 
 # ----- Deductions for negative behaviors -----
@@ -1343,6 +1251,7 @@ def parent_deductions_add(
     points: Annotated[str, Form()],
     category: Annotated[str, Form()] = "",
     reason: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
     """Deduct points from a kid for a negative behavior (fighting,
     missed routine, etc.). The form takes a positive number and we
@@ -1354,63 +1263,55 @@ def parent_deductions_add(
     They show up in the kid's timeline and on /parent/history, and the
     balance math sums their (always-negative) `points` automatically.
     """
-    db = SessionLocal()
+    kid = db.get(models.Kid, kid_id)
+    if not kid:
+        return _redirect("/parent", error="Unknown kid.")
     try:
-        kid = db.get(models.Kid, kid_id)
-        if not kid:
-            return _redirect("/parent", error="Unknown kid.")
-        try:
-            raw = int(points)
-        except ValueError:
-            return _redirect(
-                "/parent", error="Points must be a whole number."
-            )
-        if raw == 0:
-            return _redirect("/parent", error="Deduction must be non-zero.")
-        # Normalize: a positive input is "deduct N points" (store as -N).
-        # A negative input is accepted as-is (in case the parent types -10).
-        actual = -abs(raw)
-        db.add(
-            models.Deduction(
-                kid_id=kid.id,
-                points=actual,
-                category=category.strip(),
-                reason=reason.strip(),
-            )
-        )
-        db.commit()
-        cat = category.strip() or "behavior"
+        raw = int(points)
+    except ValueError:
         return _redirect(
-            "/parent",
-            msg=f"➖ Deducted {abs(actual)} points from {kid.name} ({cat}).",
+            "/parent", error="Points must be a whole number."
         )
-    finally:
-        db.close()
+    if raw == 0:
+        return _redirect("/parent", error="Deduction must be non-zero.")
+    # Normalize: a positive input is "deduct N points" (store as -N).
+    # A negative input is accepted as-is (in case the parent types -10).
+    actual = -abs(raw)
+    db.add(
+        models.Deduction(
+            kid_id=kid.id,
+            points=actual,
+            category=category.strip(),
+            reason=reason.strip(),
+        )
+    )
+    db.commit()
+    cat = category.strip() or "behavior"
+    return _redirect(
+        "/parent",
+        msg=f"➖ Deducted {abs(actual)} points from {kid.name} ({cat}).",
+    )
 
 
 @app.post(
     "/parent/deductions/{deduction_id}/delete",
     dependencies=[Depends(_require_parent_or_redirect)],
 )
-def parent_deductions_delete(deduction_id: int) -> RedirectResponse:
+def parent_deductions_delete(deduction_id: int, db: Session = Depends(get_db)) -> RedirectResponse:
     """Delete a deduction row (e.g. the parent made a mistake). The
     kid's balance recomputes on next read.
     """
-    db = SessionLocal()
-    try:
-        d = db.get(models.Deduction, deduction_id)
-        if not d:
-            return _redirect("/parent/history", error="That entry is gone.")
-        kid_name = d.kid.name
-        magnitude = abs(d.points)
-        db.delete(d)
-        db.commit()
-        return _redirect(
-            "/parent/history",
-            msg=f"↩️ Removed deduction — {magnitude} points back to {kid_name}.",
-        )
-    finally:
-        db.close()
+    d = db.get(models.Deduction, deduction_id)
+    if not d:
+        return _redirect("/parent/history", error="That entry is gone.")
+    kid_name = d.kid.name
+    magnitude = abs(d.points)
+    db.delete(d)
+    db.commit()
+    return _redirect(
+        "/parent/history",
+        msg=f"↩️ Removed deduction — {magnitude} points back to {kid_name}.",
+    )
 
 
 # ----- Adjust already-approved chore completion point values -----
@@ -1423,6 +1324,7 @@ def parent_deductions_delete(deduction_id: int) -> RedirectResponse:
 def parent_adjust_completion(
     completion_id: int,
     new_points: Annotated[str, Form()],
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
     """Adjust the point value of an already-approved chore completion
     in place. The denormalized `points_earned` is the source of truth —
@@ -1434,78 +1336,61 @@ def parent_adjust_completion(
     being decided and should be approved/denied, not edited. Denied
     rows have nothing to adjust.
     """
-    db = SessionLocal()
-    try:
-        c = db.get(models.ChoreCompletion, completion_id)
-        if not c:
-            return _redirect("/parent/history", error="That entry is gone.")
-        if c.status != models.STATUS_APPROVED:
-            return _redirect(
-                "/parent/history",
-                error="Only approved completions can be adjusted.",
-            )
-        try:
-            new_val = int(new_points)
-        except ValueError:
-            return _redirect(
-                "/parent/history",
-                error="New points must be a whole number.",
-            )
-        old_val = c.points_earned or 0
-        c.points_earned = new_val
-        db.commit()
-        diff = new_val - old_val
-        if diff == 0:
-            return _redirect(
-                "/parent/history",
-                msg=f"No change to '{c.chore.name}' ({new_val} pts).",
-            )
-        direction = "increased" if diff > 0 else "decreased"
+    c = db.get(models.ChoreCompletion, completion_id)
+    if not c:
+        return _redirect("/parent/history", error="That entry is gone.")
+    if c.status != models.STATUS_APPROVED:
         return _redirect(
             "/parent/history",
-            msg=(
-                f"✏️ {c.kid.name}'s '{c.chore.name}' {direction} from "
-                f"{old_val} to {new_val} pts ({'+' if diff > 0 else ''}{diff})."
-            ),
+            error="Only approved completions can be adjusted.",
         )
-    finally:
-        db.close()
+    try:
+        new_val = int(new_points)
+    except ValueError:
+        return _redirect(
+            "/parent/history",
+            error="New points must be a whole number.",
+        )
+    old_val = c.points_earned or 0
+    c.points_earned = new_val
+    db.commit()
+    diff = new_val - old_val
+    if diff == 0:
+        return _redirect(
+            "/parent/history",
+            msg=f"No change to '{c.chore.name}' ({new_val} pts).",
+        )
+    direction = "increased" if diff > 0 else "decreased"
+    return _redirect(
+        "/parent/history",
+        msg=(
+            f"✏️ {c.kid.name}'s '{c.chore.name}' {direction} from "
+            f"{old_val} to {new_val} pts ({'+' if diff > 0 else ''}{diff})."
+        ),
+    )
 
 
 @app.get("/parent/history", response_class=HTMLResponse, dependencies=[Depends(_require_parent_or_redirect)])
 def parent_history(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
-    completions = (
-        db.execute(
-            select(models.ChoreCompletion)
-            .order_by(models.ChoreCompletion.completed_at.desc())
-            .limit(200)
-        )
-        .scalars()
-        .all()
-    )
-    redemptions = (
-        db.execute(
-            select(models.RewardRedemption)
-            .order_by(models.RewardRedemption.redeemed_at.desc())
-            .limit(200)
-        )
-        .scalars()
-        .all()
-    )
-    deductions = (
-        db.execute(
-            select(models.Deduction)
-            .order_by(models.Deduction.created_at.desc())
-            .limit(200)
-        )
-        .scalars()
-        .all()
-    )
+    completions = db.execute(
+        select(models.ChoreCompletion)
+        .options(selectinload(models.ChoreCompletion.chore))
+        .order_by(models.ChoreCompletion.completed_at.desc())
+        .limit(_HISTORY_LIMIT)
+    ).scalars().all()
+    redemptions = db.execute(
+        select(models.RewardRedemption)
+        .options(selectinload(models.RewardRedemption.reward))
+        .order_by(models.RewardRedemption.redeemed_at.desc())
+        .limit(_HISTORY_LIMIT)
+    ).scalars().all()
+    deductions = db.execute(
+        select(models.Deduction)
+        .order_by(models.Deduction.created_at.desc())
+        .limit(_HISTORY_LIMIT)
+    ).scalars().all()
     kids = {k.id: k for k in db.execute(select(models.Kid)).scalars().all()}
-    return _render(
-        request,
-        "history.html",
-        db,
+    return _render(request, "history.html",
         completions=completions,
         redemptions=redemptions,
         deductions=deductions,
@@ -1520,7 +1405,7 @@ def parent_history(request: Request, db: Session = Depends(get_db)) -> HTMLRespo
 def parent_kids(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
     kids = db.execute(select(models.Kid).order_by(models.Kid.name)).scalars().all()
     balances = _kid_balances(db)
-    return _render(request, "kids.html", db, kids=kids, balances=balances)
+    return _render(request, "kids.html", kids=kids, balances=balances)
 
 
 @app.post("/parent/kids/add", dependencies=[Depends(_require_parent_or_redirect)])
@@ -1530,24 +1415,25 @@ def parent_kids_add(
     color: Annotated[str, Form()] = "#3b82f6",
     avatar_emoji: Annotated[str, Form()] = "🙂",
     pin: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
     name = name.strip()
     if not name:
         return _redirect("/parent/kids", error="Kid name is required.")
-    # Store pin only if non-empty digits
-    kid_pin = pin.strip() or None
-    db = SessionLocal()
-    try:
-        db.add(models.Kid(
-            name=name,
-            color=color,
-            avatar_emoji=avatar_emoji or "🙂",
-            pin=kid_pin,
-        ))
-        db.commit()
-        return _redirect("/parent/kids", msg=f"Added {name}{' with PIN' if kid_pin else ''}!")
-    finally:
-        db.close()
+    if not _HEX_COLOR.match(color):
+        return _redirect("/parent/kids", error="Pick a colour from the colour picker.")
+    pin = pin.strip()
+    if pin and not valid_kid_pin(pin):
+        return _redirect("/parent/kids", error="A kid PIN must be 4-12 digits.")
+    kid_pin = hash_secret(pin) if pin else None
+    db.add(models.Kid(
+        name=name[:64],
+        color=color,
+        avatar_emoji=avatar_emoji or "🙂",
+        pin=kid_pin,
+    ))
+    db.commit()
+    return _redirect("/parent/kids", msg=f"Added {name}{' with PIN' if kid_pin else ''}!")
 
 
 @app.post("/parent/kids/{kid_id}/edit", dependencies=[Depends(_require_parent_or_redirect)])
@@ -1558,40 +1444,38 @@ def parent_kids_edit(
     avatar_emoji: Annotated[str, Form()],
     pin: Annotated[str, Form()] = "",
     clear_pin: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
-    db = SessionLocal()
-    try:
-        kid = db.get(models.Kid, kid_id)
-        if not kid:
-            return _redirect("/parent/kids", error="Kid not found.")
-        kid.name = name.strip() or kid.name
-        kid.color = color or kid.color
-        kid.avatar_emoji = avatar_emoji or kid.avatar_emoji
-        # Update PIN: clear if checkbox set, else set if provided, else keep
-        if clear_pin == "yes":
-            kid.pin = None
-        elif pin.strip():
-            kid.pin = pin.strip()
-        # (if pin is blank and clear_pin not yes, keep existing PIN)
-        db.commit()
-        return _redirect("/parent/kids", msg=f"Updated {kid.name}.")
-    finally:
-        db.close()
+    kid = db.get(models.Kid, kid_id)
+    if not kid:
+        return _redirect("/parent/kids", error="Kid not found.")
+    pin = pin.strip()
+    if pin and clear_pin != "yes" and not valid_kid_pin(pin):
+        return _redirect("/parent/kids", error="A kid PIN must be 4-12 digits.")
+    if color and not _HEX_COLOR.match(color):
+        return _redirect("/parent/kids", error="Pick a colour from the colour picker.")
+    kid.name = name.strip()[:64] or kid.name
+    kid.color = color or kid.color
+    kid.avatar_emoji = avatar_emoji or kid.avatar_emoji
+    # Update PIN: clear if checkbox set, else set if provided, else keep
+    if clear_pin == "yes":
+        kid.pin = None
+    elif pin:
+        kid.pin = hash_secret(pin)
+    # (if pin is blank and clear_pin not yes, keep existing PIN)
+    db.commit()
+    return _redirect("/parent/kids", msg=f"Updated {kid.name}.")
 
 
 @app.post("/parent/kids/{kid_id}/delete", dependencies=[Depends(_require_parent_or_redirect)])
-def parent_kids_delete(kid_id: int) -> RedirectResponse:
-    db = SessionLocal()
-    try:
-        kid = db.get(models.Kid, kid_id)
-        if not kid:
-            return _redirect("/parent/kids", error="Kid not found.")
-        name = kid.name
-        db.delete(kid)
-        db.commit()
-        return _redirect("/parent/kids", msg=f"Removed {name}.")
-    finally:
-        db.close()
+def parent_kids_delete(kid_id: int, db: Session = Depends(get_db)) -> RedirectResponse:
+    kid = db.get(models.Kid, kid_id)
+    if not kid:
+        return _redirect("/parent/kids", error="Kid not found.")
+    name = kid.name
+    db.delete(kid)
+    db.commit()
+    return _redirect("/parent/kids", msg=f"Removed {name}.")
 
 
 # ----- Chores CRUD -----
@@ -1611,7 +1495,7 @@ def parent_chores(request: Request, db: Session = Depends(get_db)) -> HTMLRespon
     categories = (
         db.execute(select(models.Category).order_by(models.Category.name)).scalars().all()
     )
-    return _render(request, "chores_manage.html", db, chores=chores, categories=categories)
+    return _render(request, "chores_manage.html", chores=chores, categories=categories)
 
 
 @app.post("/parent/chores/add", dependencies=[Depends(_require_parent_or_redirect)])
@@ -1620,25 +1504,24 @@ def parent_chores_add(
     points: Annotated[int, Form()],
     description: Annotated[str, Form()] = "",
     category_id: Annotated[int, Form()] = 0,
+    is_daily: Annotated[Optional[str], Form()] = None,
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
     name = name.strip()
     if not name:
         return _redirect("/parent/chores", error="Chore name is required.")
-    db = SessionLocal()
-    try:
-        db.add(
-            models.Chore(
-                name=name,
-                points=max(1, points),
-                description=description.strip(),
-                category_id=category_id or None,
-                is_active=True,
-            )
+    db.add(
+        models.Chore(
+            name=name,
+            points=max(1, points),
+            description=description.strip(),
+            category_id=category_id or None,
+            is_active=True,
+            is_daily=is_daily == "on",
         )
-        db.commit()
-        return _redirect("/parent/chores", msg=f"Added chore '{name}'.")
-    finally:
-        db.close()
+    )
+    db.commit()
+    return _redirect("/parent/chores", msg=f"Added chore '{name}'.")
 
 
 @app.post("/parent/chores/{chore_id}/edit", dependencies=[Depends(_require_parent_or_redirect)])
@@ -1649,49 +1532,44 @@ def parent_chores_edit(
     description: Annotated[str, Form()],
     category_id: Annotated[int, Form()],
     is_active: Annotated[Optional[str], Form()] = None,
+    is_daily: Annotated[Optional[str], Form()] = None,
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
-    db = SessionLocal()
-    try:
-        chore = db.get(models.Chore, chore_id)
-        if not chore:
-            return _redirect("/parent/chores", error="Chore not found.")
-        chore.name = name.strip() or chore.name
-        chore.points = max(1, points)
-        chore.description = description.strip()
-        chore.category_id = category_id or None
-        chore.is_active = is_active == "on"
-        db.commit()
-        return _redirect("/parent/chores", msg=f"Updated '{chore.name}'.")
-    finally:
-        db.close()
+    chore = db.get(models.Chore, chore_id)
+    if not chore:
+        return _redirect("/parent/chores", error="Chore not found.")
+    chore.name = name.strip() or chore.name
+    chore.points = max(1, points)
+    chore.description = description.strip()
+    chore.category_id = category_id or None
+    chore.is_active = is_active == "on"
+    chore.is_daily = is_daily == "on"
+    db.commit()
+    return _redirect("/parent/chores", msg=f"Updated '{chore.name}'.")
 
 
 @app.post("/parent/chores/{chore_id}/delete", dependencies=[Depends(_require_parent_or_redirect)])
-def parent_chores_delete(chore_id: int) -> RedirectResponse:
-    db = SessionLocal()
-    try:
-        chore = db.get(models.Chore, chore_id)
-        if not chore:
-            return _redirect("/parent/chores", error="Chore not found.")
-        # Deleting would cascade to its completions, wiping that history
-        # and the points earned from it. Only allow it for unused chores.
-        used = db.execute(
-            select(func.count(models.ChoreCompletion.id)).where(models.ChoreCompletion.chore_id == chore_id)
-        ).scalar_one()
-        if used:
-            return _redirect(
-                "/parent/chores",
-                error=(
-                    f"'{chore.name}' has {used} entr{'y' if used == 1 else 'ies'} in history, so it can't be "
-                    "deleted without erasing those points. Untick Active to hide it instead."
-                ),
-            )
-        name = chore.name
-        db.delete(chore)
-        db.commit()
-        return _redirect("/parent/chores", msg=f"Removed chore '{name}'.")
-    finally:
-        db.close()
+def parent_chores_delete(chore_id: int, db: Session = Depends(get_db)) -> RedirectResponse:
+    chore = db.get(models.Chore, chore_id)
+    if not chore:
+        return _redirect("/parent/chores", error="Chore not found.")
+    # Deleting would cascade to its completions, wiping that history
+    # and the points earned from it. Only allow it for unused chores.
+    used = db.execute(
+        select(func.count(models.ChoreCompletion.id)).where(models.ChoreCompletion.chore_id == chore_id)
+    ).scalar_one()
+    if used:
+        return _redirect(
+            "/parent/chores",
+            error=(
+                f"'{chore.name}' has {used} entr{'y' if used == 1 else 'ies'} in history, so it can't be "
+                "deleted without erasing those points. Untick Active to hide it instead."
+            ),
+        )
+    name = chore.name
+    db.delete(chore)
+    db.commit()
+    return _redirect("/parent/chores", msg=f"Removed chore '{name}'.")
 
 
 # ----- Rewards CRUD -----
@@ -1704,7 +1582,7 @@ def parent_rewards(request: Request, db: Session = Depends(get_db)) -> HTMLRespo
         .scalars()
         .all()
     )
-    return _render(request, "rewards.html", db, rewards=rewards)
+    return _render(request, "rewards.html", rewards=rewards)
 
 
 @app.post("/parent/rewards/add", dependencies=[Depends(_require_parent_or_redirect)])
@@ -1713,25 +1591,22 @@ def parent_rewards_add(
     cost: Annotated[int, Form()],
     description: Annotated[str, Form()] = "",
     emoji: Annotated[str, Form()] = "🎁",
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
     name = name.strip()
     if not name:
         return _redirect("/parent/rewards", error="Reward name is required.")
-    db = SessionLocal()
-    try:
-        db.add(
-            models.Reward(
-                name=name,
-                cost=max(1, cost),
-                description=description.strip(),
-                emoji=emoji or "🎁",
-                is_active=True,
-            )
+    db.add(
+        models.Reward(
+            name=name,
+            cost=max(1, cost),
+            description=description.strip(),
+            emoji=emoji or "🎁",
+            is_active=True,
         )
-        db.commit()
-        return _redirect("/parent/rewards", msg=f"Added reward '{name}'.")
-    finally:
-        db.close()
+    )
+    db.commit()
+    return _redirect("/parent/rewards", msg=f"Added reward '{name}'.")
 
 
 @app.post("/parent/rewards/{reward_id}/edit", dependencies=[Depends(_require_parent_or_redirect)])
@@ -1742,49 +1617,44 @@ def parent_rewards_edit(
     description: Annotated[str, Form()],
     emoji: Annotated[str, Form()],
     is_active: Annotated[Optional[str], Form()] = None,
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
-    db = SessionLocal()
-    try:
-        reward = db.get(models.Reward, reward_id)
-        if not reward:
-            return _redirect("/parent/rewards", error="Reward not found.")
-        reward.name = name.strip() or reward.name
-        reward.cost = max(1, cost)
-        reward.description = description.strip()
-        reward.emoji = emoji or "🎁"
-        reward.is_active = is_active == "on"
-        db.commit()
-        return _redirect("/parent/rewards", msg=f"Updated '{reward.name}'.")
-    finally:
-        db.close()
+    reward = db.get(models.Reward, reward_id)
+    if not reward:
+        return _redirect("/parent/rewards", error="Reward not found.")
+    reward.name = name.strip() or reward.name
+    reward.cost = max(1, cost)
+    reward.description = description.strip()
+    reward.emoji = emoji or "🎁"
+    reward.is_active = is_active == "on"
+    db.commit()
+    return _redirect("/parent/rewards", msg=f"Updated '{reward.name}'.")
 
 
 @app.post("/parent/rewards/{reward_id}/delete", dependencies=[Depends(_require_parent_or_redirect)])
-def parent_rewards_delete(reward_id: int) -> RedirectResponse:
-    db = SessionLocal()
-    try:
-        reward = db.get(models.Reward, reward_id)
-        if not reward:
-            return _redirect("/parent/rewards", error="Reward not found.")
-        # Deleting would cascade to its redemptions, wiping that history
-        # and refunding the points spent. Only allow it for unused rewards.
-        used = db.execute(
-            select(func.count(models.RewardRedemption.id)).where(models.RewardRedemption.reward_id == reward_id)
-        ).scalar_one()
-        if used:
-            return _redirect(
-                "/parent/rewards",
-                error=(
-                    f"'{reward.name}' has {used} redemption{'' if used == 1 else 's'} in history, so it can't be "
-                    "deleted without refunding those points. Untick Active to hide it instead."
-                ),
-            )
-        name = reward.name
-        db.delete(reward)
-        db.commit()
-        return _redirect("/parent/rewards", msg=f"Removed reward '{name}'.")
-    finally:
-        db.close()
+def parent_rewards_delete(reward_id: int, db: Session = Depends(get_db)) -> RedirectResponse:
+    reward = db.get(models.Reward, reward_id)
+    if not reward:
+        return _redirect("/parent/rewards", error="Reward not found.")
+    # Deleting would cascade to its redemptions, wiping that history
+    # and refunding the points spent. Only allow it for unused rewards.
+    used = db.execute(
+        select(func.count(models.RewardRedemption.id)).where(models.RewardRedemption.reward_id == reward_id)
+    ).scalar_one()
+    if used:
+        return _redirect(
+            "/parent/rewards",
+            error=(
+                f"'{reward.name}' has {used} redemption{'' if used == 1 else 's'} in history, so it can't be "
+                "deleted without refunding those points. Untick Active to hide it instead."
+            ),
+        )
+    name = reward.name
+    for kid in db.execute(select(models.Kid).where(models.Kid.goal_reward_id == reward_id)).scalars():
+        kid.goal_reward_id = None
+    db.delete(reward)
+    db.commit()
+    return _redirect("/parent/rewards", msg=f"Removed reward '{name}'.")
 
 
 # ----- Categories CRUD -----
@@ -1802,10 +1672,7 @@ def parent_categories(request: Request, db: Session = Depends(get_db)) -> HTMLRe
             .group_by(models.Chore.category_id)
         ).all()
     )
-    return _render(
-        request,
-        "categories.html",
-        db,
+    return _render(request, "categories.html",
         categories=categories,
         chore_counts=chore_counts,
     )
@@ -1815,23 +1682,21 @@ def parent_categories(request: Request, db: Session = Depends(get_db)) -> HTMLRe
 def parent_categories_add(
     name: Annotated[str, Form()],
     emoji: Annotated[str, Form()] = "⭐",
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
     name = name.strip()
     if not name:
         return _redirect("/parent/categories", error="Category name is required.")
-    db = SessionLocal()
     try:
         db.add(models.Category(name=name, emoji=emoji or "⭐"))
         db.commit()
-        return _redirect("/parent/categories", msg=f"Added category '{name}'.")
     except IntegrityError:
         db.rollback()
         return _redirect(
             "/parent/categories",
             error=f"A category named '{name}' already exists.",
         )
-    finally:
-        db.close()
+    return _redirect("/parent/categories", msg=f"Added category '{name}'.")
 
 
 @app.post("/parent/categories/{category_id}/edit", dependencies=[Depends(_require_parent_or_redirect)])
@@ -1839,53 +1704,47 @@ def parent_categories_edit(
     category_id: int,
     name: Annotated[str, Form()],
     emoji: Annotated[str, Form()],
+    db: Session = Depends(get_db),
 ) -> RedirectResponse:
-    db = SessionLocal()
+    cat = db.get(models.Category, category_id)
+    if not cat:
+        return _redirect("/parent/categories", error="Category not found.")
+    cat.name = name.strip() or cat.name
+    cat.emoji = emoji or cat.emoji
     try:
-        cat = db.get(models.Category, category_id)
-        if not cat:
-            return _redirect("/parent/categories", error="Category not found.")
-        cat.name = name.strip() or cat.name
-        cat.emoji = emoji or cat.emoji
         db.commit()
-        return _redirect("/parent/categories", msg=f"Updated '{cat.name}'.")
     except IntegrityError:
         db.rollback()
         return _redirect(
             "/parent/categories",
             error=f"A category named '{name}' already exists.",
         )
-    finally:
-        db.close()
+    return _redirect("/parent/categories", msg=f"Updated '{cat.name}'.")
 
 
 @app.post("/parent/categories/{category_id}/delete", dependencies=[Depends(_require_parent_or_redirect)])
-def parent_categories_delete(category_id: int) -> RedirectResponse:
-    db = SessionLocal()
-    try:
-        cat = db.get(models.Category, category_id)
-        if not cat:
-            return _redirect("/parent/categories", error="Category not found.")
-        in_use = (
-            db.execute(
-                select(func.count(models.Chore.id))
-                .where(models.Chore.category_id == category_id)
-            ).scalar_one()
+def parent_categories_delete(category_id: int, db: Session = Depends(get_db)) -> RedirectResponse:
+    cat = db.get(models.Category, category_id)
+    if not cat:
+        return _redirect("/parent/categories", error="Category not found.")
+    in_use = (
+        db.execute(
+            select(func.count(models.Chore.id))
+            .where(models.Chore.category_id == category_id)
+        ).scalar_one()
+    )
+    if in_use > 0:
+        return _redirect(
+            "/parent/categories",
+            error=(
+                f"'{cat.name}' is used by {in_use} chore(s) — "
+                "reassign or delete those first."
+            ),
         )
-        if in_use > 0:
-            return _redirect(
-                "/parent/categories",
-                error=(
-                    f"'{cat.name}' is used by {in_use} chore(s) — "
-                    "reassign or delete those first."
-                ),
-            )
-        name = cat.name
-        db.delete(cat)
-        db.commit()
-        return _redirect("/parent/categories", msg=f"Removed '{name}'.")
-    finally:
-        db.close()
+    name = cat.name
+    db.delete(cat)
+    db.commit()
+    return _redirect("/parent/categories", msg=f"Removed '{name}'.")
 
 
 # ---------------------------------------------------------------------------
@@ -1895,7 +1754,7 @@ def parent_categories_delete(category_id: int) -> RedirectResponse:
 
 def _api_keys_page(request: Request, db: Session, new_key: str | None = None, new_key_name: str = "") -> HTMLResponse:
     keys = db.execute(select(models.ApiKey).order_by(models.ApiKey.created_at.desc())).scalars().all()
-    return _render(request, "api_keys.html", db, keys=keys, new_key=new_key, new_key_name=new_key_name)
+    return _render(request, "api_keys.html", keys=keys, new_key=new_key, new_key_name=new_key_name)
 
 
 @app.get("/parent/api-keys", response_class=HTMLResponse, dependencies=[Depends(_require_parent_or_redirect)])
@@ -1923,18 +1782,14 @@ def parent_api_keys_add(
 
 
 @app.post("/parent/api-keys/{key_id}/delete", dependencies=[Depends(_require_parent_or_redirect)])
-def parent_api_keys_delete(key_id: int) -> RedirectResponse:
-    db = SessionLocal()
-    try:
-        key = db.get(models.ApiKey, key_id)
-        if not key:
-            return _redirect("/parent/api-keys", error="Key not found.")
-        name = key.name
-        db.delete(key)
-        db.commit()
-        return _redirect("/parent/api-keys", msg=f"Revoked key '{name}'.")
-    finally:
-        db.close()
+def parent_api_keys_delete(key_id: int, db: Session = Depends(get_db)) -> RedirectResponse:
+    key = db.get(models.ApiKey, key_id)
+    if not key:
+        return _redirect("/parent/api-keys", error="Key not found.")
+    name = key.name
+    db.delete(key)
+    db.commit()
+    return _redirect("/parent/api-keys", msg=f"Revoked key '{name}'.")
 
 
 # Writing last_used_at on every call would mean a DB write every few
@@ -1972,8 +1827,7 @@ def api_stats(db: Session = Depends(get_db)) -> JSONResponse:
     Flat totals first (easy to map), then a per-kid list ordered like the
     leaderboard.
     """
-    tz = achievements._local_tz()
-    today_start = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    today_start, _ = achievements.day_bounds()
     week_start, week_end = achievements.week_bounds()
 
     def _approved_points_since(start: datetime, end: datetime | None = None) -> dict[int, int]:
@@ -2000,12 +1854,18 @@ def api_stats(db: Session = Depends(get_db)) -> JSONResponse:
         select(func.count(models.RewardRedemption.id)).where(models.RewardRedemption.status == models.STATUS_PENDING)
     ).scalar_one()
 
+    # Streaks from one query of (kid, time) for approved, point-earning rows
+    days_by_kid: dict[int, set] = defaultdict(set)
+    for kid_id, completed_at in db.execute(
+        select(models.ChoreCompletion.kid_id, models.ChoreCompletion.completed_at)
+        .where(models.ChoreCompletion.status == models.STATUS_APPROVED)
+        .where(models.ChoreCompletion.points_earned > 0)
+    ).all():
+        days_by_kid[kid_id].add(achievements.to_local_date(completed_at))
+
     kids = []
     for row in _leaderboard(db):
         kid = row["kid"]
-        completions = db.execute(
-            select(models.ChoreCompletion).where(models.ChoreCompletion.kid_id == kid.id)
-        ).scalars().all()
         kids.append(
             {
                 "id": kid.id,
@@ -2014,7 +1874,7 @@ def api_stats(db: Session = Depends(get_db)) -> JSONResponse:
                 "color": kid.color,
                 "balance": row["balance"],
                 "rank": row["rank"],
-                "streak": achievements.compute_streak(completions),
+                "streak": achievements.streak_from_days(days_by_kid[kid.id]),
                 "points_today": points_today.get(kid.id, 0),
                 "points_week": points_week.get(kid.id, 0),
                 "deducted_week": row["weekly_deducted"],
@@ -2035,6 +1895,130 @@ def api_stats(db: Session = Depends(get_db)) -> JSONResponse:
             "leaderboard": kids,
             "version": app.version,
         }
+    )
+
+
+# ---------------------------------------------------------------------------
+# Backup and export (parent)
+# ---------------------------------------------------------------------------
+
+
+def _stamp() -> str:
+    return datetime.now(achievements._local_tz()).strftime("%Y%m%d-%H%M")
+
+
+@app.get("/parent/export/db", dependencies=[Depends(_require_parent_or_redirect)])
+def parent_export_db() -> Response:
+    """Download a consistent copy of the database.
+
+    Uses SQLite's online backup (safe while the app is running), then
+    strips platform-admin data from the copy: admin accounts, reset
+    tokens, SMTP/Pushover secrets and the email log. A family backup
+    never carries admin credentials.
+    """
+    src_path = sqlite_path()
+    if src_path is None or not src_path.exists():
+        return _redirect("/parent", error="Database download only works with the SQLite database.")
+    fd, tmp_name = tempfile.mkstemp(prefix="summer-export-", suffix=".db")
+    os.close(fd)
+    src = sqlite3.connect(str(src_path))
+    dst = sqlite3.connect(tmp_name)
+    try:
+        src.backup(dst)
+        for table in ("admin_password_reset_tokens", "admin_users", "email_log"):
+            dst.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
+        dst.execute(
+            "DELETE FROM global_settings WHERE setting_key IN (%s)"
+            % ",".join("?" for _ in notify.SECRET_SETTING_KEYS),
+            notify.SECRET_SETTING_KEYS,
+        )
+        dst.execute("UPDATE global_settings SET updated_by_admin_id = NULL")
+        dst.commit()
+        dst.execute("VACUUM")  # really drop the deleted pages from the file
+    finally:
+        dst.close()
+        src.close()
+    return FileResponse(
+        tmp_name,
+        media_type="application/vnd.sqlite3",
+        filename=f"summer-backup-{_stamp()}.db",
+        background=BackgroundTask(os.remove, tmp_name),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _csv_bytes(header: list[str], rows) -> bytes:
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(header)
+    writer.writerows(rows)
+    return buf.getvalue().encode("utf-8-sig")  # BOM so Excel opens UTF-8 (emoji) correctly
+
+
+def _iso(dt: datetime | None) -> str:
+    if dt is None:
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(achievements._local_tz()).strftime("%Y-%m-%d %H:%M")
+
+
+@app.get("/parent/export/csv", dependencies=[Depends(_require_parent_or_redirect)])
+def parent_export_csv(db: Session = Depends(get_db)) -> Response:
+    """Download a ZIP of CSV files (one per table), times in local time."""
+    kids = {k.id: k.name for k in db.execute(select(models.Kid)).scalars()}
+    chores = db.execute(select(models.Chore).options(selectinload(models.Chore.category))).scalars().all()
+    rewards = db.execute(select(models.Reward)).scalars().all()
+    chore_names = {c.id: c.name for c in chores}
+    reward_names = {r.id: r.name for r in rewards}
+    balances = _kid_balances(db)
+    files = {
+        "kids.csv": _csv_bytes(
+            ["id", "name", "avatar", "color", "balance", "has_pin", "goal_reward"],
+            [
+                [k.id, k.name, k.avatar_emoji, k.color, balances.get(k.id, 0), "yes" if k.pin else "no",
+                 reward_names.get(k.goal_reward_id, "")]
+                for k in db.execute(select(models.Kid).order_by(models.Kid.name)).scalars()
+            ],
+        ),
+        "chores.csv": _csv_bytes(
+            ["id", "name", "points", "category", "daily", "active", "description"],
+            [[c.id, c.name, c.points, c.category.name if c.category else "", c.is_daily, c.is_active, c.description]
+             for c in chores],
+        ),
+        "rewards.csv": _csv_bytes(
+            ["id", "name", "cost", "emoji", "active", "description"],
+            [[r.id, r.name, r.cost, r.emoji, r.is_active, r.description] for r in rewards],
+        ),
+        "chore_completions.csv": _csv_bytes(
+            ["id", "time", "kid", "chore", "points", "status", "note", "denial_reason"],
+            [[c.id, _iso(c.completed_at), kids.get(c.kid_id, ""), chore_names.get(c.chore_id, ""),
+              c.points_earned or 0, c.status, c.note, c.denial_reason]
+             for c in db.execute(select(models.ChoreCompletion).order_by(models.ChoreCompletion.completed_at)).scalars()],
+        ),
+        "reward_redemptions.csv": _csv_bytes(
+            ["id", "time", "kid", "reward", "points", "status", "note", "denial_reason"],
+            [[r.id, _iso(r.redeemed_at), kids.get(r.kid_id, ""), reward_names.get(r.reward_id, ""),
+              r.points_spent or 0, r.status, r.note, r.denial_reason]
+             for r in db.execute(select(models.RewardRedemption).order_by(models.RewardRedemption.redeemed_at)).scalars()],
+        ),
+        "deductions.csv": _csv_bytes(
+            ["id", "time", "kid", "points", "category", "reason"],
+            [[d.id, _iso(d.created_at), kids.get(d.kid_id, ""), d.points, d.category, d.reason]
+             for d in db.execute(select(models.Deduction).order_by(models.Deduction.created_at)).scalars()],
+        ),
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in files.items():
+            zf.writestr(name, data)
+    return Response(
+        buf.getvalue(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="summer-export-{_stamp()}.zip"',
+            "Cache-Control": "no-store",
+        },
     )
 
 

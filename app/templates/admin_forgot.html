@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Reset admin password — Summer{% endblock %}
+{% block content %}
+
+<section class="login-card">
+  <h1>🔑 Reset admin password</h1>
+  <p class="muted">Enter your admin email. If it has an account, a reset link (valid one hour) is emailed to it.</p>
+  <form method="post" action="/admin/forgot" class="stack-form">
+    <label for="af-email">Email</label>
+    <input type="email" name="email" id="af-email" required autocomplete="username" autofocus>
+    <button type="submit" class="btn btn-primary btn-large">Send reset link</button>
+  </form>
+  <p class="muted small">No email working? On the server run
+    <code>docker exec -it summer python -m app reset-admin-password</code>.</p>
+</section>
+
+{% endblock %}

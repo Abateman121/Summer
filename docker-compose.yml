@@ -1,11 +1,10 @@
 services:
   summer:
-    # `image:` makes `docker compose up` pull the prebuilt image from
-    # ghcr.io (fast). `build: .` is kept as a fallback for fresh checkouts
-    # before the workflow has run, offline use, and local development via
+    # Prebuilt image from Docker Hub (built when a GitHub release is
+    # published). `build: .` is kept for local development and offline use:
     # `docker compose build`.
     build: .
-    image: ghcr.io/abateman121/summer:latest
+    image: abateman121/summer:latest
     container_name: summer
     env_file: ./.env
     environment:
@@ -13,6 +12,8 @@ services:
     ports:
       - "8000:8000"
     volumes:
+      # Must be writable by uid 99 / gid 100 (the image's user):
+      #   sudo chown -R 99:100 ./data
       - ./data:/app/data
     restart: unless-stopped
     healthcheck:

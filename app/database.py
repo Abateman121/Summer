@@ -6,7 +6,7 @@ import os
 from collections.abc import Generator
 from pathlib import Path
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 log = logging.getLogger("summer.db")
@@ -39,46 +39,86 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
-def init_db() -> None:
-    """Create all tables, then apply any pending light migrations."""
-    # Ensure the parent directory exists (relevant for the SQLite default path)
-    if DATABASE_URL.startswith("sqlite"):
-        db_path = DATABASE_URL.replace("sqlite:///", "", 1)
-        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+def sqlite_path() -> Path | None:
+    """Filesystem path of the SQLite database, or None for other engines."""
+    if not DATABASE_URL.startswith("sqlite:///"):
+        return None
+    return Path(DATABASE_URL.replace("sqlite:///", "", 1))
+
+
+def init_db() -> bool:
+    """Create all tables, then apply pending light migrations.
+
+    Returns True when this was a brand-new database (no tables before),
+    which the admin setup gate uses to tell fresh installs from upgrades.
+    """
+    path = sqlite_path()
+    if path is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
 
     # Import models so they register with the metadata before create_all
-    from app import models  # noqa: F401
+    from app import models  # noqa: F401 - registers the tables
 
+    fresh = not inspect(engine).get_table_names()
     Base.metadata.create_all(bind=engine)
-    _run_light_migrations(engine)
+    _run_light_migrations()
+    _hash_plain_kid_pins()
+    return fresh
 
 
-def _run_light_migrations(engine) -> None:
-    """Apply idempotent schema fixes for live databases.
+# (table, column, column DDL) added after the first release. create_all()
+# only creates missing tables, never missing columns, so live databases get
+# these via ALTER TABLE.
+_ADDED_COLUMNS: list[tuple[str, str, str]] = [
+    # pending-approval workflow for chore completions and reward redemptions
+    ("chore_completions", "status", "VARCHAR(16) NOT NULL DEFAULT 'approved'"),
+    ("chore_completions", "denial_reason", "VARCHAR(256) NOT NULL DEFAULT ''"),
+    ("reward_redemptions", "status", "VARCHAR(16) NOT NULL DEFAULT 'approved'"),
+    ("reward_redemptions", "denial_reason", "VARCHAR(256) NOT NULL DEFAULT ''"),
+    # per-kid PIN (v0.1.8)
+    ("kids", "pin", "VARCHAR(128)"),
+    # savings goal and daily chores (v0.3.0)
+    ("kids", "goal_reward_id", "INTEGER REFERENCES rewards(id) ON DELETE SET NULL"),
+    ("chores", "is_daily", "BOOLEAN NOT NULL DEFAULT 0"),
+]
 
-    `Base.metadata.create_all()` only creates missing tables — it never
-    adds columns to an existing table. Once the schema evolves (e.g. the
-    pending-approval workflow added `status` and `denial_reason` to
-    `chore_completions`), existing DBs would be left out of sync with
-    the model. Each statement here is wrapped to be a no-op on re-run.
+_ADDED_INDEXES: list[str] = [
+    "CREATE INDEX IF NOT EXISTS ix_chore_completions_status ON chore_completions (status)",
+    "CREATE INDEX IF NOT EXISTS ix_reward_redemptions_status ON reward_redemptions (status)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ix_global_settings_key ON global_settings (setting_key)",
+]
+
+
+def _run_light_migrations() -> None:
+    """Add any missing columns and indexes. Safe to run on every start.
+
+    Columns are checked first, so a real failure (disk full, locked
+    database) raises instead of being mistaken for "already applied".
     """
-    statements: list[str] = [
-        # pending-approval workflow for chore completions
-        "ALTER TABLE chore_completions ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'approved'",
-        "ALTER TABLE chore_completions ADD COLUMN denial_reason VARCHAR(256) NOT NULL DEFAULT ''",
-        "CREATE INDEX IF NOT EXISTS ix_chore_completions_status ON chore_completions (status)",
-        # pending-approval workflow for reward redemptions (mirrors the
-        # chore_completions changes; see app/models.py docstring)
-        "ALTER TABLE reward_redemptions ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'approved'",
-        "ALTER TABLE reward_redemptions ADD COLUMN denial_reason VARCHAR(256) NOT NULL DEFAULT ''",
-        "CREATE INDEX IF NOT EXISTS ix_reward_redemptions_status ON reward_redemptions (status)",
-        # per-kid PIN column (v0.1.8)
-        "ALTER TABLE kids ADD COLUMN pin VARCHAR(12)",
-    ]
+    insp = inspect(engine)
     with engine.begin() as conn:
-        for stmt in statements:
-            try:
-                conn.execute(text(stmt))
-                log.info("migration applied: %s", stmt.split("\n")[0])
-            except Exception as e:  # noqa: BLE001 - SQLite is chatty on re-run
-                log.info("migration no-op: %s (%s)", stmt.split("\n")[0], e)
+        for table, column, ddl in _ADDED_COLUMNS:
+            existing = {c["name"] for c in insp.get_columns(table)}
+            if column not in existing:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+                log.info("migration applied: %s.%s", table, column)
+        for stmt in _ADDED_INDEXES:
+            conn.execute(text(stmt))
+
+
+def _hash_plain_kid_pins() -> None:
+    """Replace any plain-text kid PINs (pre-v0.3.0) with salted hashes."""
+    from app.auth import hash_secret, is_hashed
+
+    with engine.begin() as conn:
+        rows = conn.execute(text("SELECT id, pin FROM kids WHERE pin IS NOT NULL AND pin != ''")).all()
+        converted = 0
+        for kid_id, pin in rows:
+            if not is_hashed(pin):
+                conn.execute(
+                    text("UPDATE kids SET pin = :h WHERE id = :id"),
+                    {"h": hash_secret(pin.strip()), "id": kid_id},
+                )
+                converted += 1
+        if converted:
+            log.info("hashed %d plain-text kid PIN(s)", converted)

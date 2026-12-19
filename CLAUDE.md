@@ -20,20 +20,29 @@ working directory started empty on 2026-06-01.
 
 ```
 app/
-  main.py          # ALL routes live here
-  database.py      # engine, SessionLocal, get_db, init_db
-  models.py        # 6 SQLAlchemy tables
-  auth.py          # PARENT_PIN check, session helpers
+  main.py          # family routes: kids, parent PIN area, stats API, exports
+  admin.py         # platform admin routes (APIRouter): setup, login, settings
+  notify.py        # global_settings store, send_email (SMTP), Pushover, digest
+  web.py           # shared Jinja2 env, render()/redirect(), APP_VERSION
+  database.py      # engine, SessionLocal, get_db, init_db, light migrations
+  models.py        # SQLAlchemy tables (family data + admin/settings/email log)
+  auth.py          # PINs, PBKDF2 hashing, lockouts, API keys
   achievements.py  # PURE FUNCTIONS for streaks/balances/badges
   seed.py          # example data on empty DB
+  __main__.py      # CLI: python -m app create-admin | reset-admin-password
   static/          # style.css, print.css, app.js, icons/
-  templates/       # 10 Jinja2 pages
+  templates/       # Jinja2 pages
+tests/             # pytest: unit (achievements, auth) + end-to-end (test_app)
 ```
 
 ## Key conventions
 
-1. **Single-file routing.** All FastAPI routes are in `app/main.py` to keep
-   the surface small. Split out per-resource routers if/when this gets big.
+1. **Routing.** Family routes live in `app/main.py`; the platform admin
+   lives in `app/admin.py` as an `APIRouter`. Both render through
+   `app/web.py` (one template environment). Every route gets its DB
+   session from `Depends(get_db)`; never open `SessionLocal()` by hand
+   in a route (background tasks in `notify.py` are the exception, since
+   they run after the request's session is closed).
 
 2. **Pure-function business logic.** Streak, balance, and badge math lives in
    `app/achievements.py` and takes plain data (no DB, no FastAPI imports).
@@ -45,20 +54,36 @@ app/
    foreign key. This is load-bearing — see the README "How it works" section.
    If you ever consider "normalizing" this, read that section first.
 
-4. **Balance = `SUM(earned) - SUM(spent)`.** There is no separate `balance`
-   column on `Kid`. Computed on read in `main.py` helpers `_kid_balances`,
-   `_kid_weekly_earned`, `_kid_weekly_spent`.
+4. **Balance = `SUM(approved earned) - SUM(approved spent) + SUM(deductions)`.**
+   There is no `balance` column on `Kid`. Computed on read by
+   `_kid_balances` / `_kid_balance` and `_weekly_totals` in `main.py`, and
+   `achievements.compute_balance` for one kid's loaded rows. Pending and
+   denied rows never count, whatever value they store. Undo never
+   deletes: it marks the row denied ("Undone by parent") with 0 points.
 
-5. **Auth is one PIN, one session flag.** `parent_pin()` reads
-   `PARENT_PIN` from env. `is_authenticated(request)` checks
-   `request.session["parent_authenticated"]`. Routes use
-   `_require_parent_or_redirect` as a dependency.
+5. **Auth.** Family: one parent PIN (`PARENT_PIN` env), session flag
+   `parent_authenticated`, routes use `_require_parent_or_redirect`.
+   Kid PINs and admin passwords are salted PBKDF2 hashes
+   (`auth.hash_secret` / `verify_secret`); never store or compare plain
+   values. Platform admin: email + password accounts in `admin_users`,
+   session key `admin_user_id`, routes use `admin.current_admin`.
 
 6. **Flash messages via query params.** No session-based flash store.
-   `_redirect(path, msg=..., error=...)` adds `?msg=...&error=...` and
-   templates render the flash strip from those.
+   `redirect(path, msg=..., error=...)` (imported as `_redirect` in
+   main.py) adds `?msg=...&error=...` and templates render the flash
+   strip from those.
 
-7. **Time math is timezone-aware.** `achievements._local_tz()` resolves
+7. **Badges and streaks count "done" chores only:** approved rows with
+   points > 0. Badges stay earned once earned (Week Warrior uses the
+   longest streak ever). Keep `achievements.py` free of DB/FastAPI
+   imports and cover changes in `tests/test_achievements.py`.
+
+8. **Settings and secrets.** App-wide settings live in `global_settings`
+   via `notify.get_setting` / `set_setting` (`SMTP_*` env vars override).
+   Secret settings are never sent back to the browser and are stripped,
+   with admin accounts and the email log, from the parent database export.
+
+9. **Time math is timezone-aware.** `achievements._local_tz()` resolves
    `TZ` env var. Streaks are calculated in local days. UTC is the storage
    format; conversion happens at the boundary.
 
@@ -73,8 +98,9 @@ app/
 ## Things NOT to do
 
 - Do NOT add a JS framework. The app is server-rendered; keep `app.js` tiny.
-- Do NOT split the routes into per-resource files just because the file is
-  long. ~600 lines in `main.py` is fine for this surface area.
+- Do NOT add per-resource router files for family routes just because
+  `main.py` is long (~2,100 lines); new *areas* (like the admin) get
+  their own module.
 - Do NOT add new top-level dependencies without a strong reason. Current
   `requirements.txt` is the minimal FastAPI surface.
 - Do NOT store point values on `Chore` or `Reward` and rely on a join at
@@ -84,13 +110,13 @@ app/
   home-network app. If the user wants real auth later, that's a separate
   feature, not a refactor.
 
-## Deferred features (not yet built, revisit when ready)
+## Feature specs (A and B not built yet)
 
-These are real requirements that the user has explicitly asked for, but
-have been deferred because they're not the next thing to ship. They are
-intentionally **not** in the code yet. Pick one up when the time comes
-and treat it as its own design exercise — the design notes below are
-hints, not a finished spec.
+Status: **C, D and E are built** (D before v0.3.0; C and E in v0.3.0,
+see "As built" under each). **A and B are deferred**: real requirements
+the user asked for, intentionally not in the code yet. Treat each as its
+own design exercise when picked up — the notes below are hints, not a
+finished spec.
 
 ### Feature A — Multi-tenant family switching
 
@@ -133,6 +159,16 @@ kid-mode escape hatch. Add a `/login/oauth` redirect endpoint and a
 migration.
 
 ### Feature C — SMTP for Gmail
+
+**As built (v0.3.0):** `notify.send_email(recipient, subject, body,
+category)` uses stdlib `smtplib` (STARTTLS on 587, SSL on 465) with no new
+dependency; it never raises, logs every attempt to `email_log`
+(sent / skipped when SMTP isn't configured / failed) and is called as a
+FastAPI background task. Settings come from `global_settings` (admin
+page) with `SMTP_*` env vars overriding. Built consumers: admin test
+email, admin password reset, the daily pending-request digest. The
+per-event alert channel is Pushover (`notify.alert_new_request`), not
+email. Parent invite and family password-reset emails wait for Feature A.
 
 Add outbound email via Gmail SMTP. The user has already set up a
 Gmail app password.
@@ -185,6 +221,11 @@ optional `category` for log filtering (e.g. `"invite"`, `"reset"`,
 
 ### Feature D — Negative points / point adjustments
 
+**As built:** `Deduction` model (always-negative `points`, free-text
+`category` with suggestions, `reason`), `/parent/deductions/add` and
+delete, and `/parent/adjust-completion/{id}` for approved rows. The
+notes below are the original spec.
+
 Two related capabilities, both not yet built:
 
 1. **Adjust previously approved points.** Today a parent can only
@@ -230,6 +271,18 @@ The kid view would benefit from a timeline that shows deductions
 distinctly from earnings (different color, "−" instead of "+").
 
 ### Feature E — Platform-level admin account
+
+**As built (v0.3.0):** email + password admins (`admin_users`, PBKDF2),
+`app/admin.py`. Fresh installs are gated to `/setup-admin` until an
+admin exists; upgrades get a banner on `/parent` plus the CLI
+`python -m app create-admin`. `/setup-admin` always requires the parent
+PIN session first. `/admin`: settings (SMTP, Pushover, alerts master
+switch, digest time/recipients, public URL), test email / Pushover /
+digest buttons, email log filtered by category, add / deactivate admins
+and email them reset links. Forgot-password links are single-use and
+expire after 1 hour; break-glass is `python -m app reset-admin-password`.
+"Reset passwords for any user" covers admins only until Feature A adds
+family users.
 
 Once we have any kind of auth (Feature A basic auth, Feature B
 Authentik) and any kind of outbound email (Feature C), we need a

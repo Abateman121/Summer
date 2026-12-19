@@ -1,21 +1,25 @@
-"""Parent PIN authentication.
+"""Authentication helpers: parent PIN, kid PINs, admin passwords, API keys.
 
-The app uses a single shared PIN stored in the PARENT_PIN env var. After the
-parent enters the PIN on /login, we set a session flag that the
-`require_parent` dependency checks on every admin route.
+The parent area uses a single shared PIN stored in the PARENT_PIN env var.
+After the parent enters it on /login, a session flag is set that
+`main._require_parent_or_redirect` checks on every parent route. The
+platform admin (see app/admin.py) has its own email + password accounts.
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
 import logging
 import os
+import secrets
 import threading
 import time
 from datetime import timedelta
 
-from fastapi import HTTPException, Request, status
+from fastapi import Request
 
 SESSION_KEY = "parent_authenticated"
+ADMIN_SESSION_KEY = "admin_user_id"
 SESSION_MAX_AGE_SECONDS = int(timedelta(days=7).total_seconds())
 
 _INSECURE_SECRET = "dev-only-insecure-secret"
@@ -60,25 +64,16 @@ def is_authenticated(request: Request) -> bool:
     return bool(request.session.get(SESSION_KEY))
 
 
-def require_parent(request: Request) -> None:
-    """FastAPI dependency: 401 to the login page if not authenticated as parent."""
-    if not is_authenticated(request):
-        raise HTTPException(
-            status_code=status.HTTP_303_SEE_OTHER,
-            headers={"Location": "/login"},
-        )
-
-
 # ---------------------------------------------------------------------------
 # Rate limiting
 # ---------------------------------------------------------------------------
 
-# In-memory store of failed PIN attempts: key -> (count, first_failure_time).
-# Keys are "login:<client ip>" for the parent PIN and "kid:<kid id>" for kid
-# PINs. Module-level (not request.state, which is per request) so it really
-# persists between attempts. Per-process: fine for the single uvicorn
-# process this app runs as; it resets on restart, which is acceptable for a
-# brute-force deterrent.
+# In-memory store of failed attempts: key -> (count, first_failure_time).
+# Keys are "login:<client ip>" for the parent PIN, "kid:<kid id>" for kid
+# PINs and "admin:<client ip>" for admin logins. Module-level (not
+# request.state, which is per request) so it really persists between
+# attempts. Per-process: fine for the single uvicorn process this app runs
+# as; it resets on restart, which is acceptable for a brute-force deterrent.
 _MAX_ATTEMPTS = 5
 _LOCKOUT_SECONDS = 300  # 5 minutes
 _attempts: dict[str, tuple[int, float]] = {}
@@ -104,7 +99,7 @@ def lockout_remaining(key: str) -> int:
 
 
 def record_failed_attempt(key: str) -> None:
-    """Count a wrong PIN for this key (call after a failed check)."""
+    """Count a wrong PIN/password for this key (call after a failed check)."""
     now = time.time()
     with _attempts_lock:
         # Drop expired entries so the dict can't grow without bound
@@ -115,7 +110,7 @@ def record_failed_attempt(key: str) -> None:
         _attempts[key] = (count, first_failure)
     if count == _MAX_ATTEMPTS:
         logging.getLogger("summer").warning(
-            "PIN attempts locked out for %s after %d failures (%d seconds).",
+            "Attempts locked out for %s after %d failures (%d seconds).",
             key, count, _LOCKOUT_SECONDS,
         )
 
@@ -127,8 +122,54 @@ def clear_failed_attempts(key: str) -> None:
 
 
 def pin_matches(given: str, expected: str) -> bool:
-    """Constant-time PIN comparison."""
+    """Constant-time comparison of a typed PIN with the plain parent PIN."""
     return hmac.compare_digest(given.strip().encode("utf-8"), expected.encode("utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# Secret hashing (kid PINs, admin passwords)
+# ---------------------------------------------------------------------------
+
+# Stored format: "pbkdf2_sha256$<iterations>$<salt hex>$<hash hex>". Stdlib
+# only, so no new dependency. Kid PINs are short, so the hash mainly keeps
+# them out of a copied database file; the per-kid lockout is what stops
+# guessing.
+_HASH_SCHEME = "pbkdf2_sha256"
+PIN_ITERATIONS = 200_000
+PASSWORD_ITERATIONS = 600_000
+
+
+def hash_secret(secret: str, iterations: int = PIN_ITERATIONS) -> str:
+    salt = os.urandom(16)
+    digest = hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt, iterations)
+    return f"{_HASH_SCHEME}${iterations}${salt.hex()}${digest.hex()}"
+
+
+def hash_password(password: str) -> str:
+    return hash_secret(password, PASSWORD_ITERATIONS)
+
+
+def is_hashed(value: str | None) -> bool:
+    return bool(value) and value.startswith(_HASH_SCHEME + "$")
+
+
+def verify_secret(given: str, stored: str | None) -> bool:
+    """Check a typed secret against a stored hash (constant time)."""
+    if not is_hashed(stored):
+        return False
+    try:
+        _, iterations, salt_hex, digest_hex = stored.split("$")
+        digest = hashlib.pbkdf2_hmac(
+            "sha256", given.strip().encode("utf-8"), bytes.fromhex(salt_hex), int(iterations)
+        )
+    except ValueError:
+        return False
+    return hmac.compare_digest(digest.hex(), digest_hex)
+
+
+def valid_kid_pin(pin: str) -> bool:
+    """Kid PINs are 4-12 digits."""
+    return pin.isdigit() and 4 <= len(pin) <= 12
 
 
 # ---------------------------------------------------------------------------
@@ -154,8 +195,6 @@ API_KEY_PREFIX = "smr_"
 
 def generate_api_key() -> str:
     """Return a new random API key. Only its hash is ever stored."""
-    import secrets
-
     return API_KEY_PREFIX + secrets.token_urlsafe(32)
 
 
@@ -166,9 +205,12 @@ def hash_api_key(key: str) -> str:
     random values, not human-chosen passwords, so they can't be guessed
     from the hash.
     """
-    import hashlib
-
     return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+def generate_token() -> str:
+    """Random URL-safe token (password reset links)."""
+    return secrets.token_urlsafe(32)
 
 
 def api_key_from_request(request: Request) -> str | None:

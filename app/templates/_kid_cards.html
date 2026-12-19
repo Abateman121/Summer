@@ -1,5 +1,7 @@
 {# Kid cards grid, shared by the home page and /embed/kids.
-   Expects: leaderboard, weekly_earned, weekly_spent; optional link_target. #}
+   Expects: leaderboard (rows from main._leaderboard); optional link_target.
+   The week line shows the same numbers the ranking uses: score = earned
+   this week + deductions this week (redeeming never costs rank). #}
 <div class="grid">
   {% for entry in leaderboard %}
     <a class="kid-card" href="/kid/{{ entry.kid.id }}" style="--kid-color: {{ entry.kid.color }}"{% if link_target %} target="{{ link_target }}" rel="noopener"{% endif %}>
@@ -10,14 +12,16 @@
       <div class="kid-name">{{ entry.kid.name }}</div>
       <div class="kid-balance">{{ entry.balance }} <span class="pts">pts</span></div>
       <div class="kid-weekly">
-        +{{ weekly_earned.get(entry.kid.id, 0) }} this week
-        {% if weekly_spent.get(entry.kid.id, 0) %}
-          &middot; -{{ weekly_spent.get(entry.kid.id, 0) }} redeemed
-        {% endif %}
-        {% if entry.weekly_deducted %}
-          &middot; {{ entry.weekly_deducted }} deducted
-        {% endif %}
+        This week +{{ entry.weekly_earned }}{% if entry.weekly_deducted %} &middot; {{ entry.weekly_deducted }} deducted{% endif %}
+        = <strong>{{ '%+d' % entry.weekly }}</strong>
+        {% if entry.weekly_spent %}&middot; {{ entry.weekly_spent }} redeemed{% endif %}
       </div>
+      {% if entry.goal %}
+        <div class="goal-mini" title="Saving for {{ entry.goal.reward.name }}">
+          <span>{{ entry.goal.reward.emoji }} {{ entry.goal.percent }}%</span>
+          <span class="progress"><span class="progress-bar" style="width: {{ entry.goal.percent }}%"></span></span>
+        </div>
+      {% endif %}
     </a>
   {% endfor %}
 </div>

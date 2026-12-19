@@ -43,7 +43,13 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
 ### Admin / parent
 - **Parent PIN** gates all admin pages.
 - **Undo for chores and rewards** — works for both pending and approved
-  rows. Pending → marked denied; approved → removed from balance.
+  rows. The row stays in history, marked "Undone by parent", and its
+  points leave the balance.
+- **Daily chores** — mark a chore Daily and each kid can log it once per
+  day; the parent can still award it again with an explicit points
+  override.
+- **Backup & export** — download a copy of the database (restorable as
+  `summer.db`, admin data stripped) or a ZIP of CSVs from `/parent`.
 - **Kids, chores, rewards, categories CRUD** under the parent area.
 - **Active / inactive flag** on chores and rewards — hide without
   deleting, so the kid's history stays intact.
@@ -51,6 +57,17 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
   icons.
 - **Version chip** in the header so you can see what's deployed at a
   glance.
+
+### Platform admin, email and alerts
+- **Admin account** (email + password, separate from the parent PIN) at
+  `/admin`: app-wide settings, test email, email log, other admins.
+- **Outbound email via Gmail SMTP** (STARTTLS, app password), configured
+  on the admin page or with `SMTP_*` env vars. Every send is logged.
+- **Pending-request alerts** — a Pushover ping the moment a kid submits a
+  chore or reward request, and/or a daily email digest of everything
+  waiting. One master switch turns all alerts off.
+- **Admin password reset** by email link (1 hour), plus a break-glass
+  command: `docker exec -it summer python -m app reset-admin-password`.
 
 ### Print & mobile
 - **Per-page print button** on home, chores, and rewards pages.
@@ -64,7 +81,11 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
 - **Single SQLite file** — no external DB to run.
 - **FastAPI + Jinja2**, server-rendered HTML, no JS framework.
 - **Docker** deployment via `Dockerfile` + `docker-compose.yml`, with a
-  prebuilt image on GitHub Container Registry.
+  prebuilt image on Docker Hub (`abateman121/summer`). The container
+  runs as uid 99 / gid 100, so the data folder must be writable by that
+  user (`chown -R 99:100 data`).
+- **Hashed secrets** — kid PINs and admin passwords are stored as salted
+  PBKDF2 hashes; older plain-text kid PINs are converted on upgrade.
 - **Idempotent schema migrations** — safe to roll forward through
   versions without losing data.
 
@@ -77,7 +98,8 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
 cp .env.example .env
 # edit .env: set PARENT_PIN and SESSION_SECRET
 
-# 2. Build and start
+# 2. Let the container's user (uid 99) write the data folder, then start
+mkdir -p data && sudo chown -R 99:100 data
 docker compose up -d --build
 
 # 3. Open the app
@@ -85,30 +107,29 @@ docker compose up -d --build
 ```
 
 The first start seeds the database with two example kids, six categories, a
-dozen chores, and a handful of rewards. Edit them from the Parent area
-(default PIN is `1234`).
+dozen chores, and a handful of rewards, then asks you to create the admin
+account (enter the parent PIN first; the default is `1234`). Edit the
+example data from the Parent area.
+
+**Upgrading from v0.2.x:** pull and restart as usual. Existing kid PINs
+are hashed automatically, and `/parent` shows a banner linking to
+`/setup-admin` until you create the admin account (or run
+`docker exec -it summer python -m app create-admin`). The image now runs
+as uid 99, so `chown -R 99:100` the data folder first.
 
 To stop: `docker compose down`. To wipe data: `docker compose down -v`.
 
 ### Use the prebuilt image (faster startup, no build step)
 
-Every push to `main` builds and publishes a Docker image to
-[GitHub Container Registry](https://github.com/Abateman121/Summer/pkgs/container/summer).
-To skip the local `docker build` step:
+Publishing a GitHub release builds `abateman121/summer:<tag>` and
+`:latest` on Docker Hub. To skip the local build:
 
 ```bash
-docker compose pull        # fetch the latest image from ghcr.io
+docker compose pull        # fetch abateman121/summer:latest
 docker compose up -d        # start (uses the pulled image)
 ```
 
-`docker compose up` will pull `ghcr.io/abateman121/summer:latest` and only
-fall back to a local `build: .` if the pull fails — so the fast path is
-taken on the happy case, and `docker compose build` always builds locally
-for development.
-
-> **If your GitHub repo is private**, authenticate docker to ghcr.io first:
-> `docker login ghcr.io` with a [Personal Access Token](https://github.com/settings/tokens?type=beta)
-> that has `read:packages` scope. Public repos work anonymously.
+`docker compose build` always builds locally for development.
 
 ---
 
@@ -162,8 +183,11 @@ of day to extend an active streak; missing a full day resets it to 0. See
 
 ### Achievements
 Computed lazily from existing data — no scheduled job, no separate table.
-The badge is "earned" the moment the underlying condition is met. See
-`compute_badges` in [app/achievements.py](app/achievements.py).
+Only approved chores that earned points count (and only approved reward
+redemptions), and a badge stays earned once earned: Week Warrior looks
+at the longest streak ever, not the current one. The "earned on" date
+is the moment the badge was actually reached. See `compute_badges` in
+[app/achievements.py](app/achievements.py).
 
 ### Kid-initiated requests
 Kids can submit completed chores or redemption requests directly from
@@ -197,17 +221,23 @@ Print, check the preview, and send to your printer.
 ```
 Summer/
 ├── app/
-│   ├── main.py            # FastAPI app + all routes
-│   ├── database.py        # engine, session, init
+│   ├── main.py            # FastAPI app + family/parent routes, exports
+│   ├── admin.py           # platform admin routes (setup, login, settings)
+│   ├── notify.py          # settings store, SMTP email, Pushover, digest
+│   ├── web.py             # shared templates, render/redirect helpers
+│   ├── database.py        # engine, session, init + light migrations
 │   ├── models.py          # SQLAlchemy ORM
-│   ├── auth.py            # PIN login + session
+│   ├── auth.py            # PINs, password hashing, lockouts, API keys
 │   ├── achievements.py    # streak, balance, badge math (pure functions)
 │   ├── seed.py            # first-start example data
+│   ├── __main__.py        # CLI: create-admin, reset-admin-password
 │   ├── static/            # CSS, JS, icons
-│   └── templates/         # 11 Jinja2 pages
+│   └── templates/         # Jinja2 pages
+├── tests/                 # pytest (run: pip install -r requirements-dev.txt && pytest)
 ├── Dockerfile
 ├── docker-compose.yml
 ├── requirements.txt
+├── requirements-dev.txt
 ├── .env.example
 ├── .gitignore
 ├── CLAUDE.md
@@ -225,6 +255,11 @@ Summer/
 | `TZ` | `UTC` | IANA timezone for streak/date math (e.g. `America/New_York`) |
 | `DATABASE_URL` | `sqlite:///<project>/data/summer.db` | Override SQLite location |
 | `HOST` / `PORT` | `0.0.0.0` / `8000` | Bind address for uvicorn |
+| `KID_PIN_REQUIRED` | `false` | Kids must enter their own PIN to submit requests |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_FROM` / `SMTP_USE_TLS` | (unset) | Optional: pin the email settings; otherwise set them on `/admin` |
+
+Everything else (Pushover keys, alert switches, digest time and
+recipients, the public URL used in email links) lives on the admin page.
 
 ---
 
@@ -305,8 +340,8 @@ Homepage `customapi` example:
 ## Future
 
 The full design notes for these are in [CLAUDE.md](CLAUDE.md) under
-"Deferred features" — what's below is the at-a-glance summary. None of
-these are built yet; pick one up when the time comes.
+"Deferred features" — what's below is the at-a-glance summary. Features
+C, D and E are built (v0.3.0 and earlier); A and B are not yet.
 
 - **Feature A — Multi-tenant family switching.** Let friends use the
   app for their own families, with strict data isolation per family,
@@ -314,15 +349,15 @@ these are built yet; pick one up when the time comes.
 - **Feature B — OAuth with Authentik.** OIDC / OAuth login against a
   self-hosted Authentik instance (email or username). Composes with
   Feature A so each Authentik user maps to a family and a role.
-- **Feature C — SMTP for Gmail.** Transactional email for parent
+- **Feature C — SMTP for Gmail (built in v0.3.0).** Transactional email for parent
   invites, basic-auth password resets, chore-completion alerts to
   parents, and an admin "test fire" button. Authentik users bypass
   the password-reset path — Authentik handles that itself.
-- **Feature D — Negative points / point adjustments.** Adjust
+- **Feature D — Negative points / point adjustments (built).** Adjust
   already-approved chore completions in place, plus a parent-driven
   deduction flow for negative behaviors (fighting, missed routines,
   etc.) with a "category" tag the parent fills out.
-- **Feature E — Platform-level admin account.** A new platform-level
+- **Feature E — Platform-level admin account (built in v0.3.0).** A new platform-level
   admin (above the family level) that can reset passwords for any
   user, fire test emails, see the recent email log, and manage
   global settings. Includes a `/setup-admin` first-run wizard for
@@ -335,6 +370,8 @@ these are built yet; pick one up when the time comes.
 - `uvicorn app.main:app --reload` gives you hot reload on Python file changes.
 - Templates and static files reload automatically — no build step.
 - The DB file lives at `data/summer.db` by default. Delete it to start fresh.
+- Tests: `pip install -r requirements-dev.txt && pytest` (unit tests for the
+  badge/streak/balance math plus end-to-end tests on a throwaway database).
 - To re-seed: `rm data/summer.db && uvicorn app.main:app` (or just delete via
   the Parent UI).
 

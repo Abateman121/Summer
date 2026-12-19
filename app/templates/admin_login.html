@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Admin sign-in — Summer{% endblock %}
+{% block content %}
+
+<section class="login-card">
+  <h1>🛡️ Admin sign-in</h1>
+  <form method="post" action="/admin/login" class="stack-form">
+    <label for="al-email">Email</label>
+    <input type="email" name="email" id="al-email" required autocomplete="username" autofocus>
+    <label for="al-pass">Password</label>
+    <input type="password" name="password" id="al-pass" required autocomplete="current-password">
+    <button type="submit" class="btn btn-primary btn-large">Sign in</button>
+  </form>
+  <p class="muted small"><a href="/admin/forgot">Forgot your password?</a></p>
+</section>
+
+{% endblock %}
