@@ -80,6 +80,9 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     # savings goal and daily chores (v0.3.0)
     ("kids", "goal_reward_id", "INTEGER REFERENCES rewards(id) ON DELETE SET NULL"),
     ("chores", "is_daily", "BOOLEAN NOT NULL DEFAULT 0"),
+    # API key scopes (v0.3.1): existing keys stay read-only
+    ("api_keys", "scope", "VARCHAR(16) NOT NULL DEFAULT 'read'"),
+    ("api_keys", "created_by_admin_id", "INTEGER REFERENCES admin_users(id) ON DELETE SET NULL"),
 ]
 
 _ADDED_INDEXES: list[str] = [

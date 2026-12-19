@@ -171,3 +171,54 @@ def test_admin_login_and_reset_flow(client):
     # Forgot-password answers the same for unknown addresses
     r = client.post("/admin/forgot", data={"email": "nobody@example.com"}, follow_redirects=False)
     assert "msg" in r.headers["location"]
+
+
+def _new_key(client, scope):
+    """Create a key as the admin and return the plain key from the page."""
+    import re
+
+    client.post("/admin/login", data={"email": "admin@example.com", "password": "correct horse"})
+    page = client.post("/admin/api-keys/add", data={"name": f"test {scope}", "scope": scope}).text
+    return re.search(r'id="new-key" value="(smr_[^"]+)"', page).group(1)
+
+
+def test_full_access_key_can_do_parent_actions(client):
+    key = _new_key(client, "parent")
+    api = TestClient(app)  # no session cookie: the key is the only credential
+    h = {"X-API-Key": key}
+    assert api.get("/api/v1/whoami", headers=h).json()["scope"] == "parent"
+    kids = api.get("/api/v1/kids", headers=h).json()
+    chores = api.get("/api/v1/chores", headers=h).json()
+    chore = next(c for c in chores if not c["daily"])
+    before = kids[0]["balance"]
+    r = api.post("/parent/complete-chore", headers=h,
+                 data={"kid_id": kids[0]["id"], "chore_id": chore["id"], "points_override": "7"})
+    assert r.status_code == 200 and r.json()["ok"] and "earned 7" in r.json()["message"]
+    assert api.get("/api/v1/kids", headers=h).json()[0]["balance"] == before + 7
+    # Errors come back as JSON 400, not a redirect
+    r = api.post("/parent/deductions/add", headers=h, data={"kid_id": kids[0]["id"], "points": "abc"})
+    assert r.status_code == 400 and r.json()["ok"] is False and r.json()["error"]
+    # Approving a pending request via the API
+    pending_id = None
+    kid_req = api.post(f"/kid/{kids[0]['id']}/request-chore", data={"chore_id": chore["id"]}, follow_redirects=False)
+    assert kid_req.status_code == 303  # kid routes stay browser-style without a key
+    pending = api.get("/api/v1/pending", headers=h).json()["chores"]
+    pending_id = pending[-1]["id"]
+    r = api.post(f"/parent/approve-completion/{pending_id}", headers=h, data={})
+    assert r.json()["ok"]
+    hist = api.get(f"/api/v1/history?kid_id={kids[0]['id']}&limit=5", headers=h).json()
+    assert any(c["id"] == pending_id and c["status"] == "approved" for c in hist["completions"])
+
+
+def test_read_only_and_bad_keys_cannot_write(client):
+    key = _new_key(client, "read")
+    api = TestClient(app)
+    h = {"X-API-Key": key}
+    assert api.get("/api/v1/kids", headers=h).status_code == 200
+    r = api.post("/parent/complete-chore", headers=h, data={"kid_id": 1, "chore_id": 1})
+    assert r.status_code == 403
+    r = api.post("/parent/complete-chore", headers={"X-API-Key": "smr_wrong"}, data={"kid_id": 1, "chore_id": 1})
+    assert r.status_code == 401
+    # Without any credential a browser is still sent to the login page
+    r = api.get("/parent", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"

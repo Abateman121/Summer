@@ -24,6 +24,7 @@ from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Optional
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Request, status
 from fastapi.responses import (
@@ -116,7 +117,27 @@ async def admin_setup_gate(request: Request, call_next):
     blocked = admin.admin_gate(request)
     if blocked is not None:
         return blocked
-    return await call_next(request)
+    response = await call_next(request)
+    if getattr(request.state, "api_parent", False) and response.status_code == status.HTTP_303_SEE_OTHER:
+        return _redirect_as_json(response.headers.get("location", ""))
+    return response
+
+
+def _redirect_as_json(location: str) -> JSONResponse:
+    """Turn a parent route's redirect + flash message into a JSON answer.
+
+    Parent routes answer browsers with 303 + ?msg= / ?error=. When the
+    caller used a full-access API key, it gets
+    {"ok", "message", "error", "location"} instead (400 when there's an error).
+    """
+    parts = urlsplit(location)
+    query = parse_qs(parts.query)
+    error = query.get("error", [None])[0]
+    message = query.get("msg", [None])[0]
+    return JSONResponse(
+        {"ok": error is None, "message": message, "error": error, "location": parts.path},
+        status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
+    )
 
 
 # SessionMiddleware signs the cookie using SESSION_SECRET. Added last so it
@@ -676,13 +697,59 @@ def logout(request: Request) -> RedirectResponse:
 # ---------------------------------------------------------------------------
 
 
-def _require_parent_or_redirect(request: Request) -> None:
-    """For routes that should 303 to /login if not authenticated."""
-    if not is_authenticated(request):
+# Writing last_used_at on every call would mean a DB write every few
+# seconds from a dashboard; once a minute is plenty for "is this key used?".
+_API_KEY_TOUCH_INTERVAL = timedelta(minutes=1)
+
+
+def _lookup_api_key(request: Request, db: Session) -> models.ApiKey:
+    """The API key row for this request, or a 401."""
+    key = api_key_from_request(request)
+    row = None
+    if key:
+        row = db.execute(
+            select(models.ApiKey).where(models.ApiKey.key_hash == hash_api_key(key))
+        ).scalar_one_or_none()
+    if row is None:
         raise HTTPException(
-            status_code=status.HTTP_303_SEE_OTHER,
-            headers={"Location": "/login"},
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing or invalid API key. Send it as 'X-API-Key: <key>' or 'Authorization: Bearer <key>'.",
         )
+    now = _utcnow()
+    last = row.last_used_at
+    if last is not None and last.tzinfo is None:
+        last = last.replace(tzinfo=timezone.utc)
+    if last is None or now - last > _API_KEY_TOUCH_INTERVAL:
+        row.last_used_at = now
+        db.commit()
+    return row
+
+
+def _require_parent_or_redirect(request: Request, db: Session = Depends(get_db)) -> None:
+    """Gate for every parent route: the parent PIN session, or a full-access key.
+
+    Browsers without a session are sent to /login. A request carrying an
+    API key is never redirected: a full-access ("parent" scope) key gets
+    in exactly like the PIN session (so every parent action is available
+    to the API, including future ones), a read-only key gets 403 and a bad
+    key 401. With a key, the route's redirect is answered as JSON (see
+    `_redirect_as_json`).
+    """
+    if is_authenticated(request):
+        return
+    if api_key_from_request(request) is not None:
+        row = _lookup_api_key(request, db)
+        if row.scope != models.API_SCOPE_PARENT:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This API key is read-only. Parent actions need a full-access key, created by the admin on /admin.",
+            )
+        request.state.api_parent = True
+        return
+    raise HTTPException(
+        status_code=status.HTTP_303_SEE_OTHER,
+        headers={"Location": "/login"},
+    )
 
 
 @app.get("/parent", response_class=HTMLResponse, dependencies=[Depends(_require_parent_or_redirect)])
@@ -1786,38 +1853,17 @@ def parent_api_keys_delete(key_id: int, db: Session = Depends(get_db)) -> Redire
     key = db.get(models.ApiKey, key_id)
     if not key:
         return _redirect("/parent/api-keys", error="Key not found.")
+    if key.scope == models.API_SCOPE_PARENT:
+        return _redirect("/parent/api-keys", error="Full-access keys are managed by the admin on /admin.")
     name = key.name
     db.delete(key)
     db.commit()
     return _redirect("/parent/api-keys", msg=f"Revoked key '{name}'.")
 
 
-# Writing last_used_at on every call would mean a DB write every few
-# seconds from a dashboard; once a minute is plenty for "is this key used?".
-_API_KEY_TOUCH_INTERVAL = timedelta(minutes=1)
-
-
 def _require_api_key(request: Request, db: Session = Depends(get_db)) -> models.ApiKey:
-    """FastAPI dependency: 401 unless the request carries a valid API key."""
-    key = api_key_from_request(request)
-    row = None
-    if key:
-        row = db.execute(
-            select(models.ApiKey).where(models.ApiKey.key_hash == hash_api_key(key))
-        ).scalar_one_or_none()
-    if row is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing or invalid API key. Send it as 'X-API-Key: <key>' or 'Authorization: Bearer <key>'.",
-        )
-    now = _utcnow()
-    last = row.last_used_at
-    if last is not None and last.tzinfo is None:
-        last = last.replace(tzinfo=timezone.utc)
-    if last is None or now - last > _API_KEY_TOUCH_INTERVAL:
-        row.last_used_at = now
-        db.commit()
-    return row
+    """FastAPI dependency: 401 unless the request carries a valid API key (any scope)."""
+    return _lookup_api_key(request, db)
 
 
 @app.get("/api/v1/stats", dependencies=[Depends(_require_api_key)])
@@ -1896,6 +1942,124 @@ def api_stats(db: Session = Depends(get_db)) -> JSONResponse:
             "version": app.version,
         }
     )
+
+
+# ----- JSON read endpoints (any valid API key) -----
+#
+# Write actions don't have separate API routes: a full-access ("parent")
+# key may call every /parent/... and /kid/... form route directly (form
+# fields, JSON answer). These GETs give scripts the IDs those routes need.
+
+
+def _iso_utc(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).isoformat()
+
+
+@app.get("/api/v1/whoami")
+def api_whoami(key: models.ApiKey = Depends(_require_api_key)) -> JSONResponse:
+    return JSONResponse({"name": key.name, "prefix": key.prefix, "scope": key.scope, "version": app.version})
+
+
+@app.get("/api/v1/kids", dependencies=[Depends(_require_api_key)])
+def api_kids(db: Session = Depends(get_db)) -> JSONResponse:
+    balances = _kid_balances(db)
+    week = _weekly_totals(db)
+    kids = db.execute(select(models.Kid).order_by(models.Kid.name)).scalars().all()
+    return JSONResponse([
+        {
+            "id": k.id, "name": k.name, "avatar": k.avatar_emoji, "color": k.color,
+            "balance": balances.get(k.id, 0), "has_pin": bool(k.pin),
+            "goal_reward_id": k.goal_reward_id,
+            "week": {"earned": week["earned"].get(k.id, 0), "spent": week["spent"].get(k.id, 0),
+                     "deducted": week["deducted"].get(k.id, 0)},
+        }
+        for k in kids
+    ])
+
+
+@app.get("/api/v1/chores", dependencies=[Depends(_require_api_key)])
+def api_chores(include_inactive: bool = False, db: Session = Depends(get_db)) -> JSONResponse:
+    q = select(models.Chore).options(selectinload(models.Chore.category)).order_by(models.Chore.name)
+    if not include_inactive:
+        q = q.where(models.Chore.is_active.is_(True))
+    return JSONResponse([
+        {"id": c.id, "name": c.name, "points": c.points, "description": c.description,
+         "category_id": c.category_id, "category": c.category.name if c.category else None,
+         "daily": c.is_daily, "active": c.is_active}
+        for c in db.execute(q).scalars()
+    ])
+
+
+@app.get("/api/v1/rewards", dependencies=[Depends(_require_api_key)])
+def api_rewards(include_inactive: bool = False, db: Session = Depends(get_db)) -> JSONResponse:
+    q = select(models.Reward).order_by(models.Reward.cost)
+    if not include_inactive:
+        q = q.where(models.Reward.is_active.is_(True))
+    return JSONResponse([
+        {"id": r.id, "name": r.name, "cost": r.cost, "emoji": r.emoji, "description": r.description,
+         "active": r.is_active}
+        for r in db.execute(q).scalars()
+    ])
+
+
+@app.get("/api/v1/categories", dependencies=[Depends(_require_api_key)])
+def api_categories(db: Session = Depends(get_db)) -> JSONResponse:
+    return JSONResponse([
+        {"id": c.id, "name": c.name, "emoji": c.emoji}
+        for c in db.execute(select(models.Category).order_by(models.Category.name)).scalars()
+    ])
+
+
+def _completion_json(c: models.ChoreCompletion) -> dict:
+    return {"id": c.id, "kid_id": c.kid_id, "kid": c.kid.name if c.kid else None, "chore_id": c.chore_id,
+            "chore": c.chore.name if c.chore else None, "points": c.points_earned or 0,
+            "status": c.status, "note": c.note, "denial_reason": c.denial_reason,
+            "time": _iso_utc(c.completed_at)}
+
+
+def _redemption_json(r: models.RewardRedemption) -> dict:
+    return {"id": r.id, "kid_id": r.kid_id, "kid": r.kid.name if r.kid else None, "reward_id": r.reward_id,
+            "reward": r.reward.name if r.reward else None, "cost": r.reward.cost if r.reward else None,
+            "points": r.points_spent or 0, "status": r.status, "note": r.note,
+            "denial_reason": r.denial_reason, "time": _iso_utc(r.redeemed_at)}
+
+
+@app.get("/api/v1/pending", dependencies=[Depends(_require_api_key)])
+def api_pending(db: Session = Depends(get_db)) -> JSONResponse:
+    C, R = models.ChoreCompletion, models.RewardRedemption
+    chores = db.execute(
+        select(C).options(selectinload(C.kid), selectinload(C.chore))
+        .where(C.status == models.STATUS_PENDING).order_by(C.completed_at)
+    ).scalars().all()
+    rewards = db.execute(
+        select(R).options(selectinload(R.kid), selectinload(R.reward))
+        .where(R.status == models.STATUS_PENDING).order_by(R.redeemed_at)
+    ).scalars().all()
+    return JSONResponse({"chores": [_completion_json(c) for c in chores],
+                         "rewards": [_redemption_json(r) for r in rewards]})
+
+
+@app.get("/api/v1/history", dependencies=[Depends(_require_api_key)])
+def api_history(kid_id: int | None = None, limit: int = 50, db: Session = Depends(get_db)) -> JSONResponse:
+    """Newest first; `limit` per list (1-500), optionally for one kid."""
+    limit = min(max(limit, 1), 500)
+    C, R, D = models.ChoreCompletion, models.RewardRedemption, models.Deduction
+    qc = select(C).options(selectinload(C.kid), selectinload(C.chore)).order_by(C.completed_at.desc()).limit(limit)
+    qr = select(R).options(selectinload(R.kid), selectinload(R.reward)).order_by(R.redeemed_at.desc()).limit(limit)
+    qd = select(D).options(selectinload(D.kid)).order_by(D.created_at.desc()).limit(limit)
+    if kid_id is not None:
+        qc, qr, qd = qc.where(C.kid_id == kid_id), qr.where(R.kid_id == kid_id), qd.where(D.kid_id == kid_id)
+    return JSONResponse({
+        "completions": [_completion_json(c) for c in db.execute(qc).scalars()],
+        "redemptions": [_redemption_json(r) for r in db.execute(qr).scalars()],
+        "deductions": [
+            {"id": d.id, "kid_id": d.kid_id, "kid": d.kid.name if d.kid else None, "points": d.points,
+             "category": d.category, "reason": d.reason, "time": _iso_utc(d.created_at)}
+            for d in db.execute(qd).scalars()
+        ],
+    })
 
 
 # ---------------------------------------------------------------------------

@@ -265,13 +265,72 @@ recipients, the public URL used in email links) lives on the admin page.
 
 ## API
 
-Summer has a small read-only JSON API for dashboards (e.g. Homepage).
+Two kinds of API key:
 
-1. Log in as the parent and open **API keys** (`/parent/api-keys`).
-2. Create a key and copy it. It is shown once; only a SHA-256 hash is stored. Revoke keys on the same page.
-3. Call the API with the key in a header (`X-API-Key: <key>` or `Authorization: Bearer <key>`). Keys in the URL are not accepted.
+| Key | Created by | Can do |
+|---|---|---|
+| **Read-only** | the parent, on **API keys** (`/parent/api-keys`), or the admin | the `GET /api/v1/...` endpoints below (dashboards such as Homepage) |
+| **Full access** | the admin only, on `/admin` → API keys | everything the parent area can do, plus the read endpoints |
 
-`GET /api/v1/stats` returns:
+Keys are shown once at creation; only a SHA-256 hash is stored. Send the key
+in a header (`X-API-Key: <key>` or `Authorization: Bearer <key>`); keys in
+the URL are not accepted. The admin can revoke any key on `/admin`.
+
+### Read endpoints (any key)
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/v1/stats` | dashboard summary (below) |
+| `GET /api/v1/whoami` | the key's name, prefix and scope |
+| `GET /api/v1/kids` | kids with balance, this week's earned/spent/deducted, goal |
+| `GET /api/v1/chores[?include_inactive=true]` | chores with points, category, daily, active |
+| `GET /api/v1/rewards[?include_inactive=true]` | rewards with cost |
+| `GET /api/v1/categories` | categories |
+| `GET /api/v1/pending` | pending chore and reward requests (ids to approve/deny) |
+| `GET /api/v1/history[?kid_id=&limit=50]` | newest completions, redemptions and deductions with ids |
+
+### Parent actions (full-access key)
+
+A full-access key is accepted by **every parent route**, exactly like the
+parent PIN session, so anything the parent pages can do, the API can do,
+including features added later. Call the same URL the parent form posts to,
+with the same form fields (`application/x-www-form-urlencoded` or
+multipart). Instead of redirecting, the route answers JSON:
+
+```json
+{"ok": true, "message": "🎉 Rose earned 10 points for 'Dishes'!", "error": null, "location": "/parent"}
+```
+
+Errors come back as HTTP 400 with `"ok": false` and the `error` text. A
+read-only key gets 403 on these routes, a wrong key 401.
+
+| Action | Route | Form fields |
+|---|---|---|
+| Award a chore | `POST /parent/complete-chore` | `kid_id`, `chore_id`, `note`?, `points_override`? |
+| Approve / deny a chore request | `POST /parent/approve-completion/{id}` / `deny-completion/{id}` | `points_override`? / `reason`? |
+| Redeem a reward | `POST /parent/redeem` | `kid_id`, `reward_id`, `note`?, `cost_override`? |
+| Approve / deny a reward request | `POST /parent/approve-redemption/{id}` / `deny-redemption/{id}` | — / `reason`? |
+| Deduct points | `POST /parent/deductions/add` | `kid_id`, `points`, `category`?, `reason`? |
+| Remove a deduction | `POST /parent/deductions/{id}/delete` | — |
+| Undo / adjust a completion | `POST /parent/undo-completion/{id}` / `adjust-completion/{id}` | — / `new_points` |
+| Undo a redemption | `POST /parent/undo-redemption/{id}` | — |
+| Kids | `POST /parent/kids/add`, `/parent/kids/{id}/edit`, `/delete` | `name`, `color`, `avatar_emoji`, `pin`?, `clear_pin`? |
+| Chores | `POST /parent/chores/add`, `/parent/chores/{id}/edit`, `/delete` | `name`, `points`, `description`, `category_id`, `is_active=on`?, `is_daily=on`? |
+| Rewards | `POST /parent/rewards/add`, `/parent/rewards/{id}/edit`, `/delete` | `name`, `cost`, `description`, `emoji`, `is_active=on`? |
+| Categories | `POST /parent/categories/add`, `/parent/categories/{id}/edit`, `/delete` | `name`, `emoji` |
+| Exports | `GET /parent/export/db`, `GET /parent/export/csv` | (file download) |
+
+Example:
+
+```bash
+curl -H "X-API-Key: smr_..." -d kid_id=2 -d chore_id=5 -d note="from Home Assistant" \
+  http://summer.local:8000/parent/complete-chore
+```
+
+Kid-facing routes (`/kid/{id}/...`) are for the kids' own devices and work
+without a key. The admin area (`/admin`) is not reachable with API keys.
+
+### `GET /api/v1/stats`
 
 ```json
 {

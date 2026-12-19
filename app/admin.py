@@ -28,6 +28,7 @@ from app.auth import (
     ADMIN_SESSION_KEY,
     clear_failed_attempts,
     client_ip,
+    generate_api_key,
     generate_token,
     hash_api_key,
     hash_password,
@@ -268,6 +269,17 @@ def admin_dashboard(
     admin: models.AdminUser = Depends(current_admin),
     db: Session = Depends(get_db),
 ):
+    return _dashboard(request, admin, db, category=category)
+
+
+def _dashboard(
+    request: Request,
+    admin: models.AdminUser,
+    db: Session,
+    category: str = "",
+    new_key: str | None = None,
+    new_key_name: str = "",
+) -> HTMLResponse:
     settings = []
     for spec in notify.SETTINGS:
         value = notify.get_setting(db, spec.key)
@@ -293,7 +305,55 @@ def admin_dashboard(
         log_category=category,
         email_categories=notify.EMAIL_CATEGORIES,
         pending_count=pending,
+        api_keys=db.execute(select(models.ApiKey).order_by(models.ApiKey.created_at.desc())).scalars().all(),
+        new_key=new_key,
+        new_key_name=new_key_name,
     )
+
+
+# ---------------------------------------------------------------------------
+# API keys (the admin manages all of them; only the admin can create
+# full-access "parent" keys, parents create read-only keys on /parent/api-keys)
+# ---------------------------------------------------------------------------
+
+
+@router.post("/admin/api-keys/add", response_class=HTMLResponse)
+def admin_api_key_add(
+    request: Request,
+    name: Annotated[str, Form()],
+    scope: Annotated[str, Form()] = models.API_SCOPE_PARENT,
+    admin: models.AdminUser = Depends(current_admin),
+    db: Session = Depends(get_db),
+):
+    name = name.strip()
+    if not name:
+        return redirect("/admin", error="Give the key a name, e.g. Home Assistant.")
+    if scope not in (models.API_SCOPE_PARENT, models.API_SCOPE_READ):
+        return redirect("/admin", error="Unknown key type.")
+    key = generate_api_key()
+    db.add(models.ApiKey(
+        name=name[:64], key_hash=hash_api_key(key), prefix=key[:8], scope=scope, created_by_admin_id=admin.id,
+    ))
+    db.commit()
+    # Rendered directly (not a redirect) so the key never lands in a URL.
+    response = _dashboard(request, admin, db, new_key=key, new_key_name=name)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.post("/admin/api-keys/{key_id}/delete")
+def admin_api_key_delete(
+    key_id: int,
+    admin: models.AdminUser = Depends(current_admin),  # noqa: ARG001
+    db: Session = Depends(get_db),
+):
+    key = db.get(models.ApiKey, key_id)
+    if key is None:
+        return redirect("/admin", error="Key not found.")
+    name = key.name
+    db.delete(key)
+    db.commit()
+    return redirect("/admin", msg=f"Revoked key '{name}'. Anything using it stops working now.")
 
 
 _BOOL_SETTINGS = {"smtp_use_tls", "alerts_enabled", "pushover_enabled", "digest_enabled"}

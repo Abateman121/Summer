@@ -85,6 +85,58 @@
   {% endif %}
 </section>
 
+{% if new_key %}
+<section class="card card-notice">
+  <h2 class="section-title">✅ New key "{{ new_key_name }}"</h2>
+  <p>Copy it now. It is only shown once; Summer stores just a hash of it.</p>
+  <div class="form-row">
+    <label for="new-key">Key</label>
+    <input type="text" id="new-key" value="{{ new_key }}" readonly autocomplete="off" spellcheck="false" onclick="this.select()">
+  </div>
+  <button type="button" class="btn btn-primary" data-copy-target="new-key">📋 Copy key</button>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2 class="section-title">🔑 API keys</h2>
+  <p class="muted small">A <strong>full-access</strong> key can do everything the parent area can: award, approve, deny,
+     redeem, deduct, undo, adjust and manage kids, chores, rewards and categories, including features added later.
+     Treat it like the parent PIN. Read-only keys only see <code>/api/v1/…</code> data.</p>
+  <form method="post" action="/admin/api-keys/add" class="inline-form">
+    <label for="ak-name" class="sr-only">Key name</label>
+    <input type="text" name="name" id="ak-name" required maxlength="64" placeholder="Name, e.g. Home Assistant" autocomplete="off">
+    <select name="scope" aria-label="Key type">
+      <option value="parent">Full access (parent)</option>
+      <option value="read">Read-only</option>
+    </select>
+    <button type="submit" class="btn btn-primary">Create key</button>
+  </form>
+  {% if api_keys %}
+    <table class="log-table">
+      <thead><tr><th>Name</th><th>Type</th><th>Prefix</th><th>Last used</th><th></th></tr></thead>
+      <tbody>
+        {% for k in api_keys %}
+          <tr>
+            <td>{{ k.name }}</td>
+            <td>{% if k.scope == 'parent' %}<span class="badge-tag badge-inactive">full access</span>{% else %}<span class="badge-tag badge-ok">read-only</span>{% endif %}</td>
+            <td><code>{{ k.prefix }}…</code></td>
+            <td>{% if k.last_used_at %}{{ k.last_used_at | humantime }}{% else %}never{% endif %}</td>
+            <td>
+              <form method="post" action="/admin/api-keys/{{ k.id }}/delete" class="inline-form delete-form"
+                    data-confirm="Revoke key '{{ k.name }}'? Anything using it stops working.">
+                <button type="submit" class="btn btn-small btn-danger">Revoke</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+  <p class="muted small">How to use a full-access key: see "API" in the README. Every parent form route
+     (e.g. <code>POST /parent/complete-chore</code>) takes the same form fields with the key in an
+     <code>X-API-Key</code> header and answers in JSON.</p>
+</section>
+
 <section class="card">
   <h2 class="section-title">👥 Admins</h2>
   <ul class="manage-list">

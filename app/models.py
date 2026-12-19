@@ -193,12 +193,20 @@ class Deduction(Base):
     kid: Mapped[Kid] = relationship(back_populates="deductions")
 
 
-class ApiKey(Base):
-    """A key for read-only API access (e.g. a Homepage dashboard widget).
+API_SCOPE_READ = "read"
+API_SCOPE_PARENT = "parent"
 
-    Only a SHA-256 hash of the key is stored; the plain key is shown to the
-    parent once, at creation. `prefix` (the first characters of the key) is
-    kept in clear so the parent can tell keys apart in the list.
+
+class ApiKey(Base):
+    """A key for API access.
+
+    `scope` is "read" (the stats/read endpoints, e.g. a Homepage widget;
+    parents create these) or "parent" (everything the parent PIN allows;
+    only the platform admin can create these).
+
+    Only a SHA-256 hash of the key is stored; the plain key is shown once,
+    at creation. `prefix` (the first characters of the key) is kept in
+    clear so keys can be told apart in the list.
     """
 
     __tablename__ = "api_keys"
@@ -207,6 +215,10 @@ class ApiKey(Base):
     name: Mapped[str] = mapped_column(String(64), nullable=False)
     key_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
     prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    scope: Mapped[str] = mapped_column(String(16), default=API_SCOPE_READ, nullable=False)
+    created_by_admin_id: Mapped[int | None] = mapped_column(
+        ForeignKey("admin_users.id", ondelete="SET NULL"), nullable=True, default=None
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
 

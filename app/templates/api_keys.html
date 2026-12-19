@@ -56,18 +56,23 @@
           <details class="manage-edit">
             <summary class="manage-summary">
               <span class="manage-avatar">🔑</span>
-              <span class="manage-name">{{ k.name }} <span class="muted small">{{ k.prefix }}…</span></span>
+              <span class="manage-name">{{ k.name }} <span class="muted small">{{ k.prefix }}…</span>
+                {% if k.scope == 'parent' %}<span class="badge-tag badge-inactive">full access</span>{% else %}<span class="badge-tag badge-ok">read-only</span>{% endif %}</span>
               <span class="manage-balance muted small">
                 {% if k.last_used_at %}Last used {{ k.last_used_at | humantime }}{% else %}Never used{% endif %}
               </span>
               <span class="manage-chevron">⋯</span>
             </summary>
             <p class="muted small">Created {{ k.created_at | humantime }}.</p>
+            {% if k.scope == 'parent' %}
+              <p class="muted small">Full-access key: managed (and revoked) by the admin on <a href="/admin">/admin</a>.</p>
+            {% else %}
             <form method="post" action="/parent/api-keys/{{ k.id }}/delete"
                   class="delete-form"
                   data-confirm="Revoke key '{{ k.name }}'? Anything using it stops working.">
               <button type="submit" class="btn btn-danger">🗑️ Revoke key</button>
             </form>
+            {% endif %}
           </details>
         </li>
       {% endfor %}
@@ -81,7 +86,8 @@
   <h2 class="section-title">Using the API</h2>
   <p class="muted small">Send the key in a header:</p>
   <pre class="small api-example">curl -H "X-API-Key: smr_…" {{ request.base_url }}api/v1/stats</pre>
-  <p class="muted small"><code>Authorization: Bearer smr_…</code> works too. Keys in the URL are not accepted.</p>
+  <p class="muted small"><code>Authorization: Bearer smr_…</code> works too. Keys in the URL are not accepted.
+     Keys made here are read-only. A key that can do everything the parent area can is created by the admin on <a href="/admin">/admin</a>.</p>
 </section>
 
 {% endblock %}
