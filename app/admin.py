@@ -181,11 +181,11 @@ def _issue_reset(db: Session, admin: models.AdminUser, link_base: str, backgroun
     db.commit()
     link = f"{link_base}/admin/reset/{token}"
     body = (
-        "Someone asked to reset the Summer admin password for this address.\n\n"
+        "Someone asked to reset the Choremeleon admin password for this address.\n\n"
         f"Open this link within an hour to choose a new password:\n{link}\n\n"
         "If this wasn't you, ignore this email; nothing changes."
     )
-    background.add_task(notify.send_email, admin.email, "Summer admin password reset", body, "reset")
+    background.add_task(notify.send_email, admin.email, "Choremeleon admin password reset", body, "reset")
 
 
 def _link_base(request: Request, db: Session) -> str:
@@ -397,17 +397,17 @@ def admin_test_email(
     if not _EMAIL_RE.match(recipient.strip()):
         return redirect("/admin", error="Enter a valid email address.")
     body = (
-        "This is a test email from Summer.\n\n"
+        "This is a test email from Choremeleon.\n\n"
         f"Sent by admin {admin.email} at {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC.\n"
         "If you can read this, outbound email works."
     )
-    background.add_task(notify.send_email, recipient.strip(), "Summer test email", body, "test")
+    background.add_task(notify.send_email, recipient.strip(), "Choremeleon test email", body, "test")
     return redirect("/admin", msg=f"Test email queued to {recipient.strip()}. Check the log below in a few seconds.")
 
 
 @router.post("/admin/test-pushover")
 def admin_test_pushover(admin: models.AdminUser = Depends(current_admin)):
-    ok = notify.send_pushover("Summer test", f"Test notification from admin {admin.email}.")
+    ok = notify.send_pushover("Choremeleon test", f"Test notification from admin {admin.email}.")
     if ok:
         return redirect("/admin", msg="Pushover test sent.")
     return redirect("/admin", error="Pushover test failed. Check the user key and app token.")

@@ -1,8 +1,8 @@
 """Command-line admin tools.
 
 Run inside the container, e.g.:
-    docker exec -it summer python -m app create-admin
-    docker exec -it summer python -m app reset-admin-password
+    docker exec -it choremeleon python -m app create-admin
+    docker exec -it choremeleon python -m app reset-admin-password
 
 `reset-admin-password` is the break-glass path when no admin can sign in
 and email isn't working: there is no higher authority to email.
@@ -32,7 +32,7 @@ def _ask_password() -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m app", description="Summer admin tools")
+    parser = argparse.ArgumentParser(prog="python -m app", description="Choremeleon admin tools")
     sub = parser.add_subparsers(dest="command", required=True)
     create = sub.add_parser("create-admin", help="create an admin account")
     create.add_argument("--email")

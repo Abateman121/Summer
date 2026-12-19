@@ -4,14 +4,14 @@ Guidance for Claude Code when working on this repo.
 
 ## What this is
 
-A self-hosted FastAPI + SQLite web app for tracking summer chores and
+A self-hosted FastAPI + SQLite web app for tracking chores and
 awarding points that kids can redeem for rewards. Greenfield project; the
 working directory started empty on 2026-06-01.
 
 ## Stack
 
 - **FastAPI** (async web framework)
-- **SQLAlchemy 2.x** ORM with **SQLite** (file at `data/summer.db`)
+- **SQLAlchemy 2.x** ORM with **SQLite** (file at `data/choremeleon.db`)
 - **Jinja2** templates (server-rendered HTML, no JS framework)
 - **SessionMiddleware** (Starlette) for the parent PIN session
 - **Docker** for deployment (`Dockerfile` + `docker-compose.yml`)
@@ -93,7 +93,7 @@ tests/             # pytest: unit (achievements, auth) + end-to-end (test_app)
 
 - Docker: `docker compose up -d --build` then http://localhost:8000
 - Local: `pip install -r requirements.txt && uvicorn app.main:app --reload`
-- First start auto-creates `data/summer.db` and seeds 2 kids, 6 categories,
+- First start auto-creates `data/choremeleon.db` and seeds 2 kids, 6 categories,
   12 chores, 6 rewards.
 - Default parent PIN is `1234` — change in `.env` (`PARENT_PIN`).
 
@@ -340,7 +340,7 @@ different contexts:
    needed; the form is the source of truth.
 2. **Upgrades from pre-admin versions** (i.e. anything shipped
    before this feature lands). The existing single-tenant
-   install at `\\10.40.2.11\appdata\summer\summer.db` and any
+   install at `\\10.40.2.11\appdata\choremeleon\choremeleon.db` and any
    other pre-existing instance needs an explicit path. Options:
    - A CLI command (e.g. `python -m app create-admin`) the
      operator runs once after pulling the new image. This is

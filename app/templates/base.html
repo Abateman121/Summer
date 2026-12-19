@@ -3,11 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f59e0b">
+  <meta name="theme-color" content="#4c1d95">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
-  <link rel="icon" type="image/png" href="/static/icons/icon-192.png">
-  <title>{% block title %}Summer{% endblock %}</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
+  <meta name="apple-mobile-web-app-title" content="Choremeleon">
+  <title>{% block title %}Choremeleon{% endblock %}</title>
   <script>
     // Apply persisted dark mode synchronously before paint to avoid a
     // white flash. The toggle is in app.js; this only sets the attribute.
@@ -26,8 +28,8 @@
 <body class="{% block body_class %}{% endblock %}">
   <header class="topbar">
     <a class="brand" href="/">
-      <span class="brand-emoji">☀️</span>
-      <span class="brand-text">Summer</span>
+      <span class="brand-emoji">🦎</span>
+      <span class="brand-text">Choremeleon</span>
     </a>
     <nav class="topnav">
       <button type="button" class="theme-toggle" aria-label="Toggle dark mode" title="Toggle dark mode">

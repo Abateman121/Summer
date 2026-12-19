@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Reset admin password — Summer{% endblock %}
+{% block title %}Reset admin password — Choremeleon{% endblock %}
 {% block content %}
 
 <section class="login-card">
@@ -11,7 +11,7 @@
     <button type="submit" class="btn btn-primary btn-large">Send reset link</button>
   </form>
   <p class="muted small">No email working? On the server run
-    <code>docker exec -it summer python -m app reset-admin-password</code>.</p>
+    <code>docker exec -it choremeleon python -m app reset-admin-password</code>.</p>
 </section>
 
 {% endblock %}

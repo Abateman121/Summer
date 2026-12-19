@@ -1,6 +1,8 @@
-# ☀️ Summer — Chore Tracker & Rewards
+# 🦎 Choremeleon — Chore Tracker & Rewards
 
-A lightweight, self-hosted web app for tracking summer chores and rewarding
+*(formerly "Summer")*
+
+A lightweight, self-hosted web app for tracking chores and rewarding
 kids with points they can spend on a catalog of rewards. Mobile-friendly and
 designed to be opened on a phone from anywhere on the home Wi-Fi.
 
@@ -49,7 +51,7 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
   day; the parent can still award it again with an explicit points
   override.
 - **Backup & export** — download a copy of the database (restorable as
-  `summer.db`, admin data stripped) or a ZIP of CSVs from `/parent`.
+  `choremeleon.db`, admin data stripped) or a ZIP of CSVs from `/parent`.
 - **Kids, chores, rewards, categories CRUD** under the parent area.
 - **Active / inactive flag** on chores and rewards — hide without
   deleting, so the kid's history stays intact.
@@ -67,7 +69,7 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
   chore or reward request, and/or a daily email digest of everything
   waiting. One master switch turns all alerts off.
 - **Admin password reset** by email link (1 hour), plus a break-glass
-  command: `docker exec -it summer python -m app reset-admin-password`.
+  command: `docker exec -it choremeleon python -m app reset-admin-password`.
 
 ### Print & mobile
 - **Per-page print button** on home, chores, and rewards pages.
@@ -81,7 +83,7 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
 - **Single SQLite file** — no external DB to run.
 - **FastAPI + Jinja2**, server-rendered HTML, no JS framework.
 - **Docker** deployment via `Dockerfile` + `docker-compose.yml`, with a
-  prebuilt image on Docker Hub (`abateman121/summer`). The container
+  prebuilt image on Docker Hub (`abateman121/choremeleon`). The container
   runs as uid 99 / gid 100, so the data folder must be writable by that
   user (`chown -R 99:100 data`).
 - **Hashed secrets** — kid PINs and admin passwords are stored as salted
@@ -114,18 +116,18 @@ example data from the Parent area.
 **Upgrading from v0.2.x:** pull and restart as usual. Existing kid PINs
 are hashed automatically, and `/parent` shows a banner linking to
 `/setup-admin` until you create the admin account (or run
-`docker exec -it summer python -m app create-admin`). The image now runs
+`docker exec -it choremeleon python -m app create-admin`). The image now runs
 as uid 99, so `chown -R 99:100` the data folder first.
 
 To stop: `docker compose down`. To wipe data: `docker compose down -v`.
 
 ### Use the prebuilt image (faster startup, no build step)
 
-Publishing a GitHub release builds `abateman121/summer:<tag>` and
+Publishing a GitHub release builds `abateman121/choremeleon:<tag>` and
 `:latest` on Docker Hub. To skip the local build:
 
 ```bash
-docker compose pull        # fetch abateman121/summer:latest
+docker compose pull        # fetch abateman121/choremeleon:latest
 docker compose up -d        # start (uses the pulled image)
 ```
 
@@ -143,7 +145,7 @@ cp .env.example .env                                  # then edit
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-The SQLite database is created at `./data/summer.db` by default. Override
+The SQLite database is created at `./data/choremeleon.db` by default. Override
 with `DATABASE_URL=sqlite:///some/other/path.db`.
 
 ---
@@ -219,7 +221,7 @@ Print, check the preview, and send to your printer.
 ## Project layout
 
 ```
-Summer/
+Choremeleon/
 ├── app/
 │   ├── main.py            # FastAPI app + family/parent routes, exports
 │   ├── admin.py           # platform admin routes (setup, login, settings)
@@ -253,7 +255,7 @@ Summer/
 | `PARENT_PIN` | `1234` | PIN required to access admin pages |
 | `SESSION_SECRET` | dev-only string | Secret used to sign session cookies — **set this in production** |
 | `TZ` | `UTC` | IANA timezone for streak/date math (e.g. `America/New_York`) |
-| `DATABASE_URL` | `sqlite:///<project>/data/summer.db` | Override SQLite location |
+| `DATABASE_URL` | `sqlite:///<project>/data/choremeleon.db` | Override SQLite location |
 | `HOST` / `PORT` | `0.0.0.0` / `8000` | Bind address for uvicorn |
 | `KID_PIN_REQUIRED` | `false` | Kids must enter their own PIN to submit requests |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_FROM` / `SMTP_USE_TLS` | (unset) | Optional: pin the email settings; otherwise set them on `/admin` |
@@ -323,8 +325,8 @@ read-only key gets 403 on these routes, a wrong key 401.
 Example:
 
 ```bash
-curl -H "X-API-Key: smr_..." -d kid_id=2 -d chore_id=5 -d note="from Home Assistant" \
-  http://summer.local:8000/parent/complete-chore
+curl -H "X-API-Key: cm_..." -d kid_id=2 -d chore_id=5 -d note="from Home Assistant" \
+  http://choremeleon.local:8000/parent/complete-chore
 ```
 
 Kid-facing routes (`/kid/{id}/...`) are for the kids' own devices and work
@@ -358,24 +360,24 @@ home page). Options: `?theme=dark` and `?refresh=<seconds>` (default 60).
 Homepage example:
 
 ```yaml
-- Summer:
+- Choremeleon:
     widget:
       type: iframe
-      name: summer-kids
-      src: http://summer.local:8000/embed/kids?theme=dark
+      name: choremeleon-kids
+      src: http://choremeleon.local:8000/embed/kids?theme=dark
       classes: h-48
 ```
 
 Homepage `customapi` example:
 
 ```yaml
-- Summer:
-    href: http://summer.local:8000
+- Choremeleon:
+    href: http://choremeleon.local:8000
     widgets:
       - type: customapi
-        url: http://summer:8000/api/v1/stats
+        url: http://choremeleon:8000/api/v1/stats
         headers:
-          X-API-Key: "{{HOMEPAGE_VAR_SUMMER_KEY}}"
+          X-API-Key: "{{HOMEPAGE_VAR_CHOREMELEON_KEY}}"
         mappings:
           - field: points_today
             label: Points today
@@ -384,9 +386,9 @@ Homepage `customapi` example:
           - field: pending
             label: To approve
       - type: customapi
-        url: http://summer:8000/api/v1/stats
+        url: http://choremeleon:8000/api/v1/stats
         headers:
-          X-API-Key: "{{HOMEPAGE_VAR_SUMMER_KEY}}"
+          X-API-Key: "{{HOMEPAGE_VAR_CHOREMELEON_KEY}}"
         display: dynamic-list
         mappings:
           items: leaderboard
@@ -428,10 +430,10 @@ C, D and E are built (v0.3.0 and earlier); A and B are not yet.
 
 - `uvicorn app.main:app --reload` gives you hot reload on Python file changes.
 - Templates and static files reload automatically — no build step.
-- The DB file lives at `data/summer.db` by default. Delete it to start fresh.
+- The DB file lives at `data/choremeleon.db` by default. Delete it to start fresh.
 - Tests: `pip install -r requirements-dev.txt && pytest` (unit tests for the
   badge/streak/balance math plus end-to-end tests on a throwaway database).
-- To re-seed: `rm data/summer.db && uvicorn app.main:app` (or just delete via
+- To re-seed: `rm data/choremeleon.db && uvicorn app.main:app` (or just delete via
   the Parent UI).
 
 ---

@@ -14,7 +14,13 @@ log = logging.getLogger("summer.db")
 # Default to a local file inside ./data. The Docker compose file pins this to
 # a fixed path inside the container, and bind-mounts ./data from the host so
 # the SQLite file survives container restarts.
-_DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "summer.db"
+_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+# Older checkouts used data/summer.db; keep using it if it's there.
+_DEFAULT_DB_PATH = (
+    _DATA_DIR / "summer.db"
+    if (_DATA_DIR / "summer.db").exists() and not (_DATA_DIR / "choremeleon.db").exists()
+    else _DATA_DIR / "choremeleon.db"
+)
 _DEFAULT_DB_URL = f"sqlite:///{_DEFAULT_DB_PATH}"
 
 DATABASE_URL = os.environ.get("DATABASE_URL", _DEFAULT_DB_URL)

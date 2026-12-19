@@ -161,7 +161,7 @@ def _smtp_send(db: Session, recipient: str, subject: str, body: str) -> None:
     sender = get_setting(db, "smtp_from") or username
 
     msg = EmailMessage()
-    msg["From"] = f"Summer Chores <{sender}>"
+    msg["From"] = f"Choremeleon <{sender}>"
     msg["To"] = recipient
     msg["Subject"] = subject
     msg.set_content(body)
@@ -200,7 +200,7 @@ def send_pushover(title: str, message: str, url: str = "") -> bool:
     data = {"token": token, "user": user, "title": title[:250], "message": message[:1024]}
     if url:
         data["url"] = url
-        data["url_title"] = "Open Summer"
+        data["url_title"] = "Open Choremeleon"
     try:
         req = urllib.request.Request(
             _PUSHOVER_URL, data=urllib.parse.urlencode(data).encode(), method="POST"
@@ -234,7 +234,7 @@ def alert_new_request(kid_name: str, what: str, kind: str, base_url: str = "") -
         db.close()
     verb = "finished a chore" if kind == "chore" else "wants a reward"
     send_pushover(
-        f"Summer: {kid_name} {verb}",
+        f"Choremeleon: {kid_name} {verb}",
         f"{kid_name}: {what} — waiting for approval.",
         url=f"{link}/parent" if link else "",
     )
@@ -277,7 +277,7 @@ def send_digest_now() -> tuple[int, int]:
         db.close()
     if not count:
         return 0, 0
-    subject = f"Summer: {count} request{'s' if count != 1 else ''} waiting for approval"
+    subject = f"Choremeleon: {count} request{'s' if count != 1 else ''} waiting for approval"
     sent = sum(send_email(r, subject, body, category="digest") for r in recipients)
     return count, sent
 
@@ -332,7 +332,7 @@ class DigestScheduler:
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="summer-digest", daemon=True)
+        self._thread = threading.Thread(target=self._run, name="choremeleon-digest", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:

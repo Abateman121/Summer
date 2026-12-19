@@ -1,14 +1,14 @@
 services:
-  summer:
+  choremeleon:
     # Prebuilt image from Docker Hub (built when a GitHub release is
     # published). `build: .` is kept for local development and offline use:
     # `docker compose build`.
     build: .
-    image: abateman121/summer:latest
-    container_name: summer
+    image: abateman121/choremeleon:latest
+    container_name: choremeleon
     env_file: ./.env
     environment:
-      - DATABASE_URL=sqlite:////app/data/summer.db
+      - DATABASE_URL=sqlite:////app/data/choremeleon.db
     ports:
       - "8000:8000"
     volumes:

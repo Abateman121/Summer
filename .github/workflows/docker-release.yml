@@ -23,5 +23,5 @@ jobs:
           context: .
           push: true
           tags: |
-            abateman121/summer:latest
-            abateman121/summer:${{ github.event.release.tag_name }}
+            abateman121/choremeleon:latest
+            abateman121/choremeleon:${{ github.event.release.tag_name }}

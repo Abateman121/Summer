@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}API Keys — Summer{% endblock %}
+{% block title %}API Keys — Choremeleon{% endblock %}
 {% block content %}
 
 <header class="page-header">
@@ -19,7 +19,7 @@
 {% if new_key %}
 <section class="card">
   <h2 class="section-title">✅ New key "{{ new_key_name }}"</h2>
-  <p>Copy it now. It is only shown once; Summer stores just a hash of it.</p>
+  <p>Copy it now. It is only shown once; Choremeleon stores just a hash of it.</p>
   <div class="form-row">
     <label for="new-key">Key</label>
     <input type="text" id="new-key" value="{{ new_key }}" readonly autocomplete="off" spellcheck="false"

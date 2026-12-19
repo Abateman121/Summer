@@ -1,4 +1,4 @@
-// Summer — small client-side helpers.
+// Choremeleon — small client-side helpers.
 //
 // We intentionally keep this minimal: no framework, no build step. The app
 // works without JS; this is just progressive enhancement.
@@ -101,7 +101,7 @@
   });
 
   // Copy buttons: <button data-copy-target="input-id">. navigator.clipboard
-  // only exists on https/localhost, and Summer is often opened over plain
+  // only exists on https/localhost, and Choremeleon is often opened over plain
   // http on the LAN, so fall back to execCommand("copy") on the selected
   // field. Only claim success when a copy actually happened.
   document.querySelectorAll("[data-copy-target]").forEach(function (btn) {

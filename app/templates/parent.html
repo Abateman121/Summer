@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Parent Dashboard — Summer{% endblock %}
+{% block title %}Parent Dashboard — Choremeleon{% endblock %}
 {% block body_class %}page-parent{% endblock %}
 {% block content %}
 
@@ -23,7 +23,7 @@
   <h2 class="section-title">🛡️ Set up the admin account</h2>
   <p>This version adds a platform admin for email settings, alerts and password resets.
      No admin exists yet. <a href="/setup-admin" class="btn btn-small btn-primary">Create the admin account</a></p>
-  <p class="muted small">Or from the server: <code>docker exec -it summer python -m app create-admin</code></p>
+  <p class="muted small">Or from the server: <code>docker exec -it choremeleon python -m app create-admin</code></p>
 </section>
 {% endif %}
 
@@ -221,7 +221,7 @@
     <a class="btn btn-primary" href="/parent/export/db" download>Download database</a>
     <a class="btn" href="/parent/export/csv" download>Download CSV (ZIP)</a>
   </div>
-  <p class="muted small">The database copy can replace <code>summer.db</code> to restore. Admin logins and email/Pushover passwords are left out of it.</p>
+  <p class="muted small">The database copy can replace <code>choremeleon.db</code> to restore. Admin logins and email/Pushover passwords are left out of it.</p>
 </section>
 
 {% endblock %}

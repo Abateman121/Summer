@@ -1,4 +1,4 @@
-"""SQLAlchemy models for the Summer chore tracker.
+"""SQLAlchemy models for the Choremeleon chore tracker.
 
 Design note: `chore_completions.points_earned` and
 `reward_redemptions.points_spent` are denormalized on purpose. They capture

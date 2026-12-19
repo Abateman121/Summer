@@ -93,7 +93,7 @@ async def lifespan(app: FastAPI):
     app.state.admin_setup_gate = fresh and no_admin
     scheduler = notify.DigestScheduler()
     scheduler.start()
-    log.info("Summer is ready.")
+    log.info("Choremeleon is ready.")
     yield
     scheduler.stop()
 
@@ -102,7 +102,7 @@ async def lifespan(app: FastAPI):
 # 1. App setup
 # ---------------------------------------------------------------------------
 
-app = FastAPI(title="Summer", version=APP_VERSION, lifespan=lifespan)
+app = FastAPI(title="Choremeleon", version=APP_VERSION, lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -2083,7 +2083,7 @@ def parent_export_db() -> Response:
     src_path = sqlite_path()
     if src_path is None or not src_path.exists():
         return _redirect("/parent", error="Database download only works with the SQLite database.")
-    fd, tmp_name = tempfile.mkstemp(prefix="summer-export-", suffix=".db")
+    fd, tmp_name = tempfile.mkstemp(prefix="choremeleon-export-", suffix=".db")
     os.close(fd)
     src = sqlite3.connect(str(src_path))
     dst = sqlite3.connect(tmp_name)
@@ -2105,7 +2105,7 @@ def parent_export_db() -> Response:
     return FileResponse(
         tmp_name,
         media_type="application/vnd.sqlite3",
-        filename=f"summer-backup-{_stamp()}.db",
+        filename=f"choremeleon-backup-{_stamp()}.db",
         background=BackgroundTask(os.remove, tmp_name),
         headers={"Cache-Control": "no-store"},
     )
@@ -2180,7 +2180,7 @@ def parent_export_csv(db: Session = Depends(get_db)) -> Response:
         buf.getvalue(),
         media_type="application/zip",
         headers={
-            "Content-Disposition": f'attachment; filename="summer-export-{_stamp()}.zip"',
+            "Content-Disposition": f'attachment; filename="choremeleon-export-{_stamp()}.zip"',
             "Cache-Control": "no-store",
         },
     )
@@ -2195,13 +2195,13 @@ def parent_export_csv(db: Session = Depends(get_db)) -> Response:
 def pwa_manifest() -> JSONResponse:
     return JSONResponse(
         {
-            "name": "Summer Chores",
-            "short_name": "Summer",
+            "name": "Choremeleon",
+            "short_name": "Choremeleon",
             "start_url": "/",
             "display": "standalone",
             "orientation": "portrait",
-            "background_color": "#fffaf0",
-            "theme_color": "#f59e0b",
+            "background_color": "#1e0b3a",
+            "theme_color": "#4c1d95",
             "icons": [
                 {
                     "src": "/static/icons/icon-192.png",
@@ -2212,6 +2212,7 @@ def pwa_manifest() -> JSONResponse:
                     "src": "/static/icons/icon-512.png",
                     "sizes": "512x512",
                     "type": "image/png",
+                    "purpose": "any",
                 },
             ],
         }

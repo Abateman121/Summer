@@ -179,7 +179,7 @@ def _new_key(client, scope):
 
     client.post("/admin/login", data={"email": "admin@example.com", "password": "correct horse"})
     page = client.post("/admin/api-keys/add", data={"name": f"test {scope}", "scope": scope}).text
-    return re.search(r'id="new-key" value="(smr_[^"]+)"', page).group(1)
+    return re.search(r'id="new-key" value="((?:cm|smr)_[^"]+)"', page).group(1)
 
 
 def test_full_access_key_can_do_parent_actions(client):

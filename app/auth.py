@@ -190,7 +190,8 @@ def require_kid_pin() -> bool:
 # API keys (read-only JSON API, e.g. for dashboard widgets)
 # ---------------------------------------------------------------------------
 
-API_KEY_PREFIX = "smr_"
+# New keys start with "cm_"; older "smr_" keys keep working (lookup is by hash).
+API_KEY_PREFIX = "cm_"
 
 
 def generate_api_key() -> str:
