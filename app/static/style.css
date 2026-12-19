@@ -4,25 +4,29 @@
    ========================================================================== */
 
 :root {
-  --bg: #fffaf0;
+  /* Choremeleon palette: chameleon green actions, purple brand, gold points */
+  --bg: #f5f2fd;
   --bg-card: #ffffff;
-  --text: #1f2937;
-  --text-muted: #6b7280;
-  --border: #e5e7eb;
-  --primary: #f59e0b;
-  --primary-dark: #d97706;
-  --secondary: #3b82f6;
-  --success: #10b981;
-  --success-dark: #059669;
+  --text: #1e1b2e;
+  --text-muted: #6b6485;
+  --border: #e7e1f6;
+  --primary: #16a34a;
+  --primary-dark: #15803d;
+  --secondary: #7c3aed;
+  --success: #16a34a;
+  --success-dark: #15803d;
   --danger: #ef4444;
   --danger-dark: #dc2626;
-  --reward: #ec4899;
-  --reward-dark: #db2777;
+  --reward: #f59e0b;
+  --reward-dark: #d97706;
+  --brand: #6d28d9;
+  --brand-deep: #2e1065;
+  --gold: #facc15;
   --kid-color: #3b82f6;
-  --shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
-  --shadow-lg: 0 4px 16px rgba(0, 0, 0, 0.10);
-  --radius: 12px;
-  --radius-sm: 8px;
+  --shadow: 0 2px 10px rgba(76, 29, 149, 0.08);
+  --shadow-lg: 0 8px 24px rgba(76, 29, 149, 0.16);
+  --radius: 16px;
+  --radius-sm: 10px;
   --topbar-h: 56px;
   --bottombar-h: 64px;
   --content-pad: 16px;
@@ -35,22 +39,24 @@
    -------------------------------------------------------------------------- */
 
 :root[data-theme="dark"] {
-  --bg: #1a1a1a;
-  --bg-card: #2a2a2a;
-  --text: #e5e7eb;
-  --text-muted: #9ca3af;
-  --border: #374151;
-  --primary: #fbbf24;
-  --primary-dark: #f59e0b;
-  --secondary: #60a5fa;
-  --success: #34d399;
-  --success-dark: #10b981;
+  --bg: #0f0a1a;
+  --bg-card: #1c1430;
+  --text: #ede9fe;
+  --text-muted: #a79bc4;
+  --border: #2e2547;
+  --primary: #22c55e;
+  --primary-dark: #16a34a;
+  --secondary: #c4b5fd;
+  --success: #4ade80;
+  --success-dark: #22c55e;
   --danger: #f87171;
   --danger-dark: #ef4444;
-  --reward: #f472b6;
-  --reward-dark: #ec4899;
-  --shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
-  --shadow-lg: 0 4px 16px rgba(0, 0, 0, 0.5);
+  --reward: #fbbf24;
+  --reward-dark: #f59e0b;
+  --brand: #a78bfa;
+  --brand-deep: #2e1065;
+  --shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.55);
 }
 :root[data-theme="dark"] body { background: var(--bg); color: var(--text); }
 :root[data-theme="dark"] .topbar {
@@ -1069,4 +1075,199 @@ body.embed,
 @media (max-width: 600px) {
   .week-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .log-table th:nth-child(4), .log-table td:nth-child(4) { display: none; }
+}
+
+/* ==========================================================================
+   v0.5.0 Choremeleon skin (matches the app icon: purple-to-black gradient,
+   chameleon green, gold star). Overrides the base rules above.
+   ========================================================================== */
+
+/* Page backgrounds */
+body {
+  background:
+    radial-gradient(circle at 0% 0%, rgba(34, 197, 94, 0.14) 0, transparent 38%),
+    radial-gradient(circle at 100% 0%, rgba(139, 92, 246, 0.16) 0, transparent 45%),
+    var(--bg);
+  background-attachment: fixed;
+}
+:root[data-theme="dark"] body {
+  background:
+    radial-gradient(circle at 15% 0%, rgba(139, 92, 246, 0.35) 0, transparent 45%),
+    radial-gradient(circle at 100% 100%, rgba(34, 197, 94, 0.10) 0, transparent 40%),
+    linear-gradient(160deg, #2e1065 0%, #12081f 45%, #05010c 100%);
+  background-attachment: fixed;
+}
+
+/* Header: the icon's purple-to-black gradient, in both modes */
+.topbar,
+:root[data-theme="dark"] .topbar {
+  background: linear-gradient(120deg, #7c3aed 0%, #4c1d95 45%, #1e0b3a 80%, #05010c 100%);
+  border-bottom: 0;
+  box-shadow: 0 4px 18px rgba(46, 16, 101, 0.35);
+}
+.brand { color: #fff; gap: 10px; }
+.brand-logo {
+  width: 36px; height: 36px; border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+.brand-text { letter-spacing: 0.2px; }
+.brand-accent {
+  background: linear-gradient(90deg, #4ade80, #facc15);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.topnav a { color: rgba(255, 255, 255, 0.88); }
+.topnav a:hover,
+:root[data-theme="dark"] .topnav a:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.topnav a.nav-admin {
+  background: linear-gradient(180deg, #22c55e, #15803d);
+  box-shadow: 0 2px 8px rgba(22, 163, 74, 0.45);
+}
+.topnav a.nav-admin:hover { background: linear-gradient(180deg, #4ade80, #16a34a); }
+.topnav a.nav-logout { color: rgba(255, 255, 255, 0.65); }
+.app-version { color: rgba(255, 255, 255, 0.55); }
+.theme-toggle { color: #fff; }
+
+/* Bottom bar (phones) */
+.bottombar,
+:root[data-theme="dark"] .bottombar {
+  background: linear-gradient(180deg, #2e1065 0%, #12081f 100%);
+  border-top: 0;
+  box-shadow: 0 -4px 16px rgba(46, 16, 101, 0.3);
+}
+.bottombar a { color: rgba(255, 255, 255, 0.7); }
+.bottombar a:hover { color: #4ade80; }
+
+/* Cards */
+.card {
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+:root[data-theme="dark"] .card {
+  background: linear-gradient(180deg, rgba(46, 37, 71, 0.65), rgba(28, 20, 48, 0.9));
+  border-color: rgba(167, 139, 250, 0.16);
+}
+.section-title { color: var(--brand); font-weight: 800; }
+h1 { color: var(--text); }
+
+/* Buttons */
+.btn { border-radius: 999px; }
+.btn-primary {
+  background: linear-gradient(180deg, #22c55e 0%, #15803d 100%);
+  box-shadow: 0 3px 10px rgba(22, 163, 74, 0.35);
+}
+.btn-primary:hover { background: linear-gradient(180deg, #4ade80 0%, #16a34a 100%); }
+.btn-reward {
+  background: linear-gradient(180deg, #fde047 0%, #f59e0b 100%);
+  color: #422006;
+  box-shadow: 0 3px 10px rgba(245, 158, 11, 0.35);
+}
+.btn-reward:hover { background: linear-gradient(180deg, #fef08a 0%, #fbbf24 100%); }
+.btn-danger { border-radius: 999px; }
+
+/* Flash messages */
+.flash-msg { background: #dcfce7; color: #14532d; border-color: #86efac; }
+
+/* Leaderboard: gold, silver, bronze */
+.leader-row { border: 1px solid var(--border); }
+.leader-row-1 { background: linear-gradient(120deg, #fef9c3 0%, #fde68a 40%, #ffffff 100%); border-color: #facc15; }
+.leader-row-2 { background: linear-gradient(120deg, #f1f5f9 0%, #e2e8f0 40%, #ffffff 100%); }
+.leader-row-3 { background: linear-gradient(120deg, #ffedd5 0%, #fed7aa 40%, #ffffff 100%); }
+:root[data-theme="dark"] .leader-row-1 { background: linear-gradient(120deg, rgba(250, 204, 21, 0.28), var(--bg-card)); border-color: rgba(250, 204, 21, 0.45); }
+:root[data-theme="dark"] .leader-row-2 { background: linear-gradient(120deg, rgba(203, 213, 225, 0.18), var(--bg-card)); }
+:root[data-theme="dark"] .leader-row-3 { background: linear-gradient(120deg, rgba(251, 146, 60, 0.2), var(--bg-card)); }
+.leader-pts { color: var(--primary-dark); font-weight: 800; }
+:root[data-theme="dark"] .leader-pts { color: var(--success); }
+
+/* Kid cards: kid colour band + chameleon-scale shimmer */
+.kid-card {
+  border: 0;
+  border-top: 6px solid var(--kid-color);
+  background:
+    radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--kid-color) 18%, transparent) 0, transparent 55%),
+    var(--bg-card);
+  box-shadow: var(--shadow);
+}
+.kid-card:hover { box-shadow: var(--shadow-lg); }
+:root[data-theme="dark"] .kid-card {
+  background:
+    radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--kid-color) 30%, transparent) 0, transparent 60%),
+    var(--bg-card);
+}
+
+/* Kid page header: kid colour into the brand purple, with scale dots */
+.kid-header {
+  background:
+    radial-gradient(rgba(255, 255, 255, 0.14) 2px, transparent 2.5px) 0 0 / 18px 18px,
+    linear-gradient(135deg, var(--kid-color) 0%, color-mix(in srgb, var(--kid-color) 55%, #4c1d95) 100%);
+}
+.stat { background: rgba(255, 255, 255, 0.2); backdrop-filter: blur(4px); }
+
+/* Badges: earned ones glow gold */
+.badge-earned {
+  background: linear-gradient(135deg, #fef9c3 0%, #ffffff 70%);
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.25), var(--shadow);
+}
+:root[data-theme="dark"] .badge { background: rgba(255, 255, 255, 0.04); }
+:root[data-theme="dark"] .badge-earned {
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.25) 0%, rgba(28, 20, 48, 0.9) 70%);
+  border-color: rgba(250, 204, 21, 0.6);
+}
+
+/* Progress bars (savings goals): green into gold */
+.progress-bar { background: linear-gradient(90deg, #22c55e, #a3e635 60%, #facc15); }
+
+/* This-week tiles */
+.week-stat { background: var(--bg-card); }
+:root[data-theme="dark"] .week-stat { background: rgba(255, 255, 255, 0.04); }
+
+/* Timeline points */
+.timeline-pts { color: var(--primary-dark); }
+:root[data-theme="dark"] .timeline-pts { color: var(--success); }
+
+/* Forms (dark mode inputs) */
+:root[data-theme="dark"] .form-row input[type="text"],
+:root[data-theme="dark"] .form-row input[type="number"],
+:root[data-theme="dark"] .form-row input[type="password"],
+:root[data-theme="dark"] .form-row input[type="email"],
+:root[data-theme="dark"] .form-row input[type="time"],
+:root[data-theme="dark"] .form-row select,
+:root[data-theme="dark"] .pin-input,
+:root[data-theme="dark"] .stack-form input {
+  background: #120c20;
+  border-color: var(--border);
+  color: var(--text);
+}
+.form-row input:focus, .form-row select:focus, .pin-input:focus, .stack-form input:focus {
+  outline: 2px solid rgba(34, 197, 94, 0.55);
+  outline-offset: 1px;
+}
+
+/* Admin / parent nav pills */
+.admin-nav a.active { background: var(--brand); color: #fff; }
+:root[data-theme="dark"] .admin-nav a.active { background: #6d28d9; }
+
+/* Mascot on the login card and empty states */
+.login-mascot, .empty-mascot {
+  width: 96px; height: 96px; border-radius: 24px;
+  box-shadow: var(--shadow-lg);
+  margin: 0 auto 12px;
+  display: block;
+}
+.empty-mascot { width: 120px; height: 120px; border-radius: 28px; }
+.login-card { border: 1px solid var(--border); }
+:root[data-theme="dark"] .login-card {
+  background: linear-gradient(180deg, rgba(46, 37, 71, 0.8), rgba(28, 20, 48, 0.95));
+  border-color: rgba(167, 139, 250, 0.2);
+}
+
+/* Embedded kid cards stay transparent for dashboards */
+.embed, :root[data-theme="dark"] .embed { background: transparent; }
+
+/* Version chip sits on the purple header in both modes */
+.app-version,
+:root[data-theme="dark"] .app-version {
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.8);
+  border-color: rgba(255, 255, 255, 0.2);
 }
