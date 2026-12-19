@@ -12,14 +12,24 @@
 
 {% if leaderboard %}
 <section class="leaderboard">
-  <h2 class="section-title">🏆 This week's leaderboard</h2>
+  <h2 class="section-title">
+    {% if all_time %}
+      <a class="leaderboard-toggle" href="/" title="Show this week's leaderboard">🏆 All-time leaderboard <span class="toggle-hint">⇄ this week</span></a>
+    {% else %}
+      <a class="leaderboard-toggle" href="/?board=all" title="Show the all-time leaderboard">🏆 This week's leaderboard <span class="toggle-hint">⇄ all time</span></a>
+    {% endif %}
+  </h2>
   <ol class="leaderboard-list">
-    {% for entry in leaderboard[:3] %}
+    {% for entry in (top if all_time else leaderboard)[:3] %}
       <li class="leader-row leader-row-{{ entry.rank }}" style="--kid-color: {{ entry.kid.color }}">
         <span class="leader-medal">{{ entry.medal or "" }}</span>
         <span class="leader-avatar">{{ entry.kid.avatar_emoji }}</span>
         <a class="leader-name" href="/kid/{{ entry.kid.id }}">{{ entry.kid.name }}</a>
-        <span class="leader-pts">{{ '%+d' % entry.weekly }} pts this week</span>
+        {% if all_time %}
+          <span class="leader-pts">{{ entry.points }} pts all time</span>
+        {% else %}
+          <span class="leader-pts">{{ '%+d' % entry.weekly }} pts this week</span>
+        {% endif %}
       </li>
     {% endfor %}
   </ol>

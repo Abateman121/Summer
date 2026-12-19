@@ -317,19 +317,8 @@ def _leaderboard(db: Session) -> list[dict]:
     week = _weekly_totals(db)
     earned, spent, deducted = week["earned"], week["spent"], week["deducted"]
 
-    def score(kid_id: int) -> int:
-        return earned.get(kid_id, 0) + deducted.get(kid_id, 0)
-
-    ranked = sorted(kids, key=lambda k: (-score(k.id), k.name.lower()))
-    medals = {1: "🥇", 2: "🥈", 3: "🥉"}
     result = []
-    rank = 0
-    prev_score = None
-    for idx, kid in enumerate(ranked):
-        points = score(kid.id)
-        if points != prev_score:
-            rank = idx + 1
-            prev_score = points
+    for kid, points, rank, medal in _rank_kids(kids, lambda k: earned.get(k, 0) + deducted.get(k, 0)):
         balance = balances.get(kid.id, 0)
         result.append(
             {
@@ -341,9 +330,43 @@ def _leaderboard(db: Session) -> list[dict]:
                 "weekly_deducted": deducted.get(kid.id, 0),
                 "goal": _goal_progress(kid, balance),
                 "rank": rank,
-                "medal": medals.get(rank) if points > 0 else None,
+                "medal": medal,
             }
         )
+    return result
+
+
+def _all_time_leaderboard(db: Session) -> list[dict]:
+    """Return kids ranked by all-time score: every approved chore point
+    ever earned + all deductions. Same rule as the weekly board without
+    the week window, so spending points never lowers a kid's rank."""
+    C, D = models.ChoreCompletion, models.Deduction
+    kids = db.execute(select(models.Kid).order_by(models.Kid.name)).scalars().all()
+    earned = _sum_by_kid(db, C.points_earned, C.kid_id, C.status == models.STATUS_APPROVED)
+    deducted = _sum_by_kid(db, D.points, D.kid_id)
+    return [
+        {"kid": kid, "points": points, "rank": rank, "medal": medal}
+        for kid, points, rank, medal in _rank_kids(kids, lambda k: earned.get(k, 0) + deducted.get(k, 0))
+    ]
+
+
+def _rank_kids(kids, score) -> list[tuple]:
+    """Sort kids by score(kid_id), highest first, as (kid, points, rank, medal).
+
+    Kids with the same score share a rank (1, 1, 3); medals only go to
+    kids whose score is above 0.
+    """
+    ranked = sorted(kids, key=lambda k: (-score(k.id), k.name.lower()))
+    medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+    result = []
+    rank = 0
+    prev_score = None
+    for idx, kid in enumerate(ranked):
+        points = score(kid.id)
+        if points != prev_score:
+            rank = idx + 1
+            prev_score = points
+        result.append((kid, points, rank, medals.get(rank) if points > 0 else None))
     return result
 
 
@@ -429,8 +452,17 @@ def _alert(background: BackgroundTasks, request: Request, kid: models.Kid, what:
 
 
 @app.get("/", response_class=HTMLResponse)
-def home(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
-    return _render(request, "index.html", leaderboard=_leaderboard(db))
+def home(request: Request, db: Session = Depends(get_db), board: str = "week") -> HTMLResponse:
+    """Home page. `?board=all` swaps the weekly top 3 for the all-time one
+    (the leaderboard heading links back and forth); kid cards stay weekly."""
+    all_time = board == "all"
+    return _render(
+        request,
+        "index.html",
+        leaderboard=_leaderboard(db),
+        all_time=all_time,
+        top=_all_time_leaderboard(db) if all_time else None,
+    )
 
 
 @app.get("/embed/kids", response_class=HTMLResponse)

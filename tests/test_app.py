@@ -135,6 +135,28 @@ def test_savings_goal_and_kid_page(client):
     assert client.get("/parent/history").status_code == 200
 
 
+def test_home_leaderboard_toggles_to_all_time(client):
+    from datetime import datetime
+
+    with _db() as db:
+        kid = db.execute(select(models.Kid).order_by(models.Kid.id)).scalars().first()
+        chore = db.execute(select(models.Chore)).scalars().first()
+        db.add(models.ChoreCompletion(
+            kid_id=kid.id, chore_id=chore.id, points_earned=5000,
+            completed_at=datetime(2020, 1, 6, 12, 0), status=models.STATUS_APPROVED,
+        ))
+        db.commit()
+        kid_name = kid.name
+    week = client.get("/").text
+    assert 'href="/?board=all"' in week and "pts this week" in week
+    assert "pts all time" not in week
+    all_time = client.get("/?board=all").text
+    assert "All-time leaderboard" in all_time and 'href="/"' in all_time
+    # The old 5000-point chore puts this kid first all time.
+    first_row = all_time.split("leader-row-1")[1].split("</li>")[0]
+    assert kid_name in first_row and "pts all time" in first_row
+
+
 def test_db_export_strips_admin_data(client):
     r = client.get("/parent/export/db")
     assert r.status_code == 200
