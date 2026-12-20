@@ -43,14 +43,17 @@
 
 <section class="card">
   <h2 class="section-title">➕ Add a must-do</h2>
-  <form method="post" action="/parent/must-dos/add" class="stack-form">
+  <form method="post" action="/parent/must-dos/add" class="stack-form" data-emoji-form data-emoji-target="emoji">
     <div class="form-row">
       <label for="md-name">Chore</label>
       <input type="text" name="name" id="md-name" required maxlength="128" placeholder="e.g. Make your bed">
     </div>
     <div class="form-row">
-      <label for="md-emoji">Emoji</label>
-      <input type="text" name="emoji" id="md-emoji" maxlength="8" value="✅">
+      <label>Emoji</label>
+      <input type="hidden" name="emoji" value="{{ must_do_emojis[0] }}">
+      <div class="emoji-picker" role="radiogroup" aria-label="Choose an emoji">
+        {% for e in must_do_emojis %}<button type="button" class="emoji-option" data-emoji="{{ e }}" role="radio" aria-checked="false" aria-label="Emoji {{ e }}">{{ e }}</button>{% endfor %}
+      </div>
     </div>
     <div class="form-row">
       <label>For</label>
@@ -79,9 +82,15 @@
             <span class="manage-name">{{ c.emoji }} {{ c.name }}{% if not c.is_active %} <span class="badge-tag">paused</span>{% endif %}</span>
             <span class="muted small">{{ c.kid.avatar_emoji }} {{ c.kid.name }} · {% if c.days == '0123456' %}every day{% else %}{% for d in weekdays %}{% if c.applies_on(loop.index0) %}{{ d }} {% endif %}{% endfor %}{% endif %}</span>
           </summary>
-          <form method="post" action="/parent/must-dos/{{ c.id }}/edit" class="stack-form">
+          <form method="post" action="/parent/must-dos/{{ c.id }}/edit" class="stack-form" data-emoji-form data-emoji-target="emoji">
             <div class="form-row"><label>Chore</label><input type="text" name="name" value="{{ c.name }}" required maxlength="128"></div>
-            <div class="form-row"><label>Emoji</label><input type="text" name="emoji" value="{{ c.emoji }}" maxlength="8"></div>
+            <div class="form-row">
+              <label>Emoji</label>
+              <input type="hidden" name="emoji" value="{{ c.emoji }}">
+              <div class="emoji-picker" role="radiogroup" aria-label="Choose an emoji">
+                {% for e in must_do_emojis %}<button type="button" class="emoji-option" data-emoji="{{ e }}" role="radio" aria-checked="false" aria-label="Emoji {{ e }}">{{ e }}</button>{% endfor %}
+              </div>
+            </div>
             <div class="form-row">
               <label>Days</label>
               <div class="check-row">

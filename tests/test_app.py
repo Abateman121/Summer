@@ -600,6 +600,8 @@ def test_must_dos_gate_points_until_done(client):
         assert required.gate_open(db, kid_id)
     r = client.post(f"/kid/{kid_id}/request-chore", data={"chore_id": chore_id}, follow_redirects=False)
     assert "approval" in r.headers["location"]
+    page = client.get("/parent/must-dos").text
+    assert page.count('data-emoji-form') >= 2 and 'data-emoji="🛏️"' in page
     # Untick: gate closes again
     client.post(f"/parent/must-dos/{teeth}/toggle")
     with _db() as db:

@@ -23,12 +23,29 @@ from sqlalchemy.orm import Session, selectinload
 
 from app import achievements, models
 from app.database import get_db
-from app.web import redirect, render
+from app.web import redirect, render, templates
 
 router = APIRouter()
 parent_router = APIRouter()
 
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+# Emoji choices for must-dos, roughly grouped: bedroom, kitchen, cleaning, laundry,
+# trash, pets, outside, hygiene, school, music / sports, money and misc.
+MUST_DO_EMOJIS: list[str] = [
+    "🛏️", "🧸", "🚪",
+    "🍽️", "🥣", "🧽", "🍳", "🥪",
+    "🧹", "🪶", "🧴", "🪟", "🪣",
+    "🧺", "👕", "🧦", "👟",
+    "🗑️", "♻️",
+    "🐶", "🐕", "🐱", "🐟", "🐾",
+    "🌱", "🪴", "🍂", "🚗",
+    "🪥", "🛁", "🧼", "💇",
+    "📚", "📖", "✏️", "📝", "🎒", "🇪🇸", "🗣️", "🧮",
+    "🎹", "🎻", "⚽", "🏃", "🚲",
+    "💰", "📅", "⭐", "✅",
+]
+templates.env.globals["must_do_emojis"] = MUST_DO_EMOJIS
 
 
 def today() -> date:
