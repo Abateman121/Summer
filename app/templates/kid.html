@@ -24,6 +24,38 @@
   </div>
 </header>
 
+{% if must_dos %}
+{% set left = must_dos|rejectattr(1)|list %}
+<section class="card must-dos {{ 'must-dos-done' if not left else '' }}">
+  <h2 class="section-title">✅ Today's must-dos {{ must_dos|selectattr(1)|list|length }}/{{ must_dos|length }}</h2>
+  {% if left %}
+    <p class="muted small">Finish these first. Until they're all ticked you can't earn points today (quiz points wait for you).</p>
+    <form method="post" action="/kid/{{ kid.id }}/must-do" class="must-do-form">
+      <ul class="must-do-list">
+        {% for c, done in must_dos %}
+          <li class="{{ 'must-do-done' if done else '' }}">
+            {% if done %}
+              <span class="must-do-box">✔️</span><span>{{ c.emoji }} {{ c.name }}</span>
+            {% else %}
+              <label><input type="checkbox" name="required_ids" value="{{ c.id }}"> <span>{{ c.emoji }} {{ c.name }}</span></label>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+      {% if kid_pin_required %}
+      <div class="form-row">
+        <label for="md-pin">Your PIN</label>
+        <input type="password" name="kid_pin" id="md-pin" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="Enter your PIN" required>
+      </div>
+      {% endif %}
+      <button type="submit" class="btn btn-primary">I did these!</button>
+    </form>
+  {% else %}
+    <p>🎉 All done for today! Every point you earn now counts.</p>
+  {% endif %}
+</section>
+{% endif %}
+
 <section class="card">
   <h2 class="section-title">📅 This week</h2>
   <div class="week-stats">

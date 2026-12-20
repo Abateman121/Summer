@@ -32,7 +32,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import achievements, badges, models, notify
+from app import achievements, badges, models, notify, required
 from app.auth import clear_failed_attempts, lockout_remaining, record_failed_attempt, verify_secret
 from app.database import _DATA_DIR, get_db, sqlite_path
 from app.web import base_url, redirect, render
@@ -201,6 +201,27 @@ def score_factor(percent: int) -> float:
 
 def points_for(book: models.Book, percent: int, kid: models.Kid | None = None) -> int:
     return round(quiz_points(book, kid) * score_factor(percent))
+
+
+def release_held_points(db: Session, kid: models.Kid) -> int:
+    """Pay quiz points held today while the kid's must-dos weren't done.
+
+    Only attempts finished today count; held points from an earlier day
+    are dropped. Returns the points paid. The caller commits.
+    """
+    start, end = achievements.day_bounds()
+    held = db.execute(
+        select(models.QuizAttempt)
+        .where(models.QuizAttempt.kid_id == kid.id, models.QuizAttempt.points_held.is_(True))
+        .order_by(models.QuizAttempt.finished_at)
+    ).scalars().all()
+    paid = 0
+    for attempt in held:
+        attempt.points_held = False
+        if attempt.finished_at is not None and start <= achievements._utc(attempt.finished_at) < end:
+            paid += award_points(db, attempt)
+    db.flush()
+    return paid
 
 
 def quiz_chore(db: Session) -> models.Chore:
@@ -399,6 +420,7 @@ def reading_attempt(attempt_id: int, request: Request, db: Session = Depends(get
             flagged=flagged,
             flag_reasons=models.FLAG_REASONS,
             full_points=quiz_points(attempt.quiz.book, attempt.kid),
+            must_dos=required.still_to_do(db, attempt.kid_id) if attempt.points_held else [],
             pass_pct=PASS_PCT,
             fmt_seconds=fmt_seconds,
         )
@@ -458,7 +480,10 @@ def reading_answer(
         attempt.total = len(attempt.quiz.questions)
         attempt.finished_at = now
         attempt.passed = attempt.percent >= PASS_PCT
-        award_points(db, attempt)
+        if required.gate_open(db, attempt.kid_id):
+            award_points(db, attempt)
+        else:
+            attempt.points_held = True  # paid when today's must-dos are done
     db.commit()
     _set_reader(request, attempt.kid_id)
     if attempt.finished_at is not None:

@@ -8,9 +8,9 @@ value does not retroactively change history.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -386,6 +386,8 @@ class QuizAttempt(Base):
     # Choremeleon points paid for this attempt (only the gain over the kid's
     # earlier attempts at the same book; see reading.award_points).
     points_awarded: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Points waiting for the kid's must-do chores to be finished that day (v0.12.0).
+    points_held: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     kid: Mapped[Kid] = relationship()
     quiz: Mapped[Quiz] = relationship()
@@ -471,3 +473,40 @@ class KidBadge(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
 
     kid: Mapped[Kid] = relationship()
+
+
+class RequiredChore(Base):
+    """A must-do chore (v0.12.0): no points, but until all of a kid's must-dos
+    for today are ticked, the kid can't earn points (see app/required.py)."""
+
+    __tablename__ = "required_chores"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kid_id: Mapped[int] = mapped_column(ForeignKey("kids.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    emoji: Mapped[str] = mapped_column(String(8), default="✅", nullable=False)
+    # Weekdays it applies to, as digits Monday=0 .. Sunday=6 ("0123456" = every day).
+    days: Mapped[str] = mapped_column(String(7), default="0123456", nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+
+    kid: Mapped[Kid] = relationship()
+
+    def applies_on(self, weekday: int) -> bool:
+        return str(weekday) in (self.days or "")
+
+
+class RequiredCheck(Base):
+    """A must-do chore ticked off for one (local) day."""
+
+    __tablename__ = "required_checks"
+    __table_args__ = (UniqueConstraint("required_chore_id", "day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    required_chore_id: Mapped[int] = mapped_column(
+        ForeignKey("required_chores.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    day: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+    by_parent: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

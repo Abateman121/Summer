@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Must-dos — Parent — Choremeleon{% endblock %}
+{% block content %}
+
+<header class="page-header">
+  <h1>✅ Must-do chores</h1>
+  <p class="muted">Everyday chores with no points. Until a kid has ticked all of today's must-dos they can't submit chores for points, and reading quiz points wait (paid when the last one is ticked that day). Your own awards are never blocked.</p>
+  <nav class="admin-nav">
+    <a href="/parent">Quick actions</a>
+    <a href="/parent/kids">Kids</a>
+    <a href="/parent/chores">Chores</a>
+    <a href="/parent/must-dos" class="active">Must-dos</a>
+    <a href="/parent/categories">Categories</a>
+    <a href="/parent/rewards">Rewards</a>
+    <a href="/parent/history">History</a>
+    <a href="/parent/reading">Reading</a>
+    <a href="/parent/api-keys">API keys</a>
+    <a href="/admin">Admin</a>
+  </nav>
+</header>
+
+<section class="card">
+  <h2 class="section-title">Today ({{ today_name }})</h2>
+  {% for k in kids %}
+    {% set items = today_status[k.id] %}
+    <div class="must-do-today">
+      <strong>{{ k.avatar_emoji }} {{ k.name }}</strong>
+      {% if not items %}
+        <span class="muted small">no must-dos today</span>
+      {% else %}
+        <span class="muted small">{{ items|selectattr(1)|list|length }}/{{ items|length }} done · tap to tick or untick</span>
+        <div class="must-do-chips">
+          {% for c, done in items %}
+            <form method="post" action="/parent/must-dos/{{ c.id }}/toggle">
+              <button type="submit" class="chip {{ 'selected' if done else '' }}">{{ '✔️' if done else '◻️' }} {{ c.emoji }} {{ c.name }}</button>
+            </form>
+          {% endfor %}
+        </div>
+      {% endif %}
+    </div>
+  {% endfor %}
+</section>
+
+<section class="card">
+  <h2 class="section-title">➕ Add a must-do</h2>
+  <form method="post" action="/parent/must-dos/add" class="stack-form">
+    <div class="form-row">
+      <label for="md-name">Chore</label>
+      <input type="text" name="name" id="md-name" required maxlength="128" placeholder="e.g. Make your bed">
+    </div>
+    <div class="form-row">
+      <label for="md-emoji">Emoji</label>
+      <input type="text" name="emoji" id="md-emoji" maxlength="8" value="✅">
+    </div>
+    <div class="form-row">
+      <label>For</label>
+      <div class="check-row">
+        {% for k in kids %}<label><input type="checkbox" name="kid_ids" value="{{ k.id }}"> {{ k.avatar_emoji }} {{ k.name }}</label>{% endfor %}
+      </div>
+    </div>
+    <div class="form-row">
+      <label>Days</label>
+      <div class="check-row">
+        {% for d in weekdays %}<label><input type="checkbox" name="days" value="{{ loop.index0 }}" checked> {{ d }}</label>{% endfor %}
+      </div>
+    </div>
+    <button type="submit" class="btn btn-primary">Add must-do</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2 class="section-title">All must-dos</h2>
+  {% if chores %}
+  <ul class="manage-list">
+    {% for c in chores %}
+      <li class="manage-row">
+        <details>
+          <summary class="manage-summary">
+            <span class="manage-name">{{ c.emoji }} {{ c.name }}{% if not c.is_active %} <span class="badge-tag">paused</span>{% endif %}</span>
+            <span class="muted small">{{ c.kid.avatar_emoji }} {{ c.kid.name }} · {% if c.days == '0123456' %}every day{% else %}{% for d in weekdays %}{% if c.applies_on(loop.index0) %}{{ d }} {% endif %}{% endfor %}{% endif %}</span>
+          </summary>
+          <form method="post" action="/parent/must-dos/{{ c.id }}/edit" class="stack-form">
+            <div class="form-row"><label>Chore</label><input type="text" name="name" value="{{ c.name }}" required maxlength="128"></div>
+            <div class="form-row"><label>Emoji</label><input type="text" name="emoji" value="{{ c.emoji }}" maxlength="8"></div>
+            <div class="form-row">
+              <label>Days</label>
+              <div class="check-row">
+                {% for d in weekdays %}<label><input type="checkbox" name="days" value="{{ loop.index0 }}"{% if c.applies_on(loop.index0) %} checked{% endif %}> {{ d }}</label>{% endfor %}
+              </div>
+            </div>
+            <div class="form-row form-row-checkbox"><label><input type="checkbox" name="is_active"{% if c.is_active %} checked{% endif %}> Active</label></div>
+            <div class="row-actions"><button type="submit" class="btn btn-primary">Save</button></div>
+          </form>
+          <form method="post" action="/parent/must-dos/{{ c.id }}/delete" class="delete-form" data-confirm="Delete the must-do '{{ c.name }}' for {{ c.kid.name }}?">
+            <button type="submit" class="btn btn-danger">🗑️ Delete</button>
+          </form>
+        </details>
+      </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+    <p class="muted">No must-dos yet. Add the everyday chores above (one entry per kid is created).</p>
+  {% endif %}
+</section>
+
+{% endblock %}

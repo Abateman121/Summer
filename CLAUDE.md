@@ -30,6 +30,7 @@ app/
   auth.py          # PINs, PBKDF2 hashing, lockouts, API keys
   achievements.py  # PURE FUNCTIONS for streaks/balances/badges
   badges.py        # stores earned badges, pays rewards, settles weekly champions
+  required.py      # must-do chores: daily checklist that gates earning points
   seed.py          # example data on empty DB
   __main__.py      # CLI: python -m app create-admin | reset-admin-password
   static/          # style.css, print.css, app.js, icons/

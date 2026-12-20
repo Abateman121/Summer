@@ -1,0 +1,243 @@
+"""Must-do chores (v0.12.0): the everyday chores a kid has to finish before
+they can earn points that day.
+
+A parent sets, per kid, which must-dos apply on which weekdays (no points).
+The kid ticks them off on their page. Until every must-do for today is
+ticked ("the gate"), the kid can't submit chores for points and reading quiz
+points are held; held quiz points are paid when the last must-do is ticked
+that same day (see reading.release_held_points). Days without must-dos have
+no gate, and parent awards are never blocked.
+
+Kid routes live on `router`; parent routes on `parent_router`, which main.py
+includes behind the parent gate.
+"""
+from __future__ import annotations
+
+from datetime import date
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from app import achievements, models
+from app.database import get_db
+from app.web import redirect, render
+
+router = APIRouter()
+parent_router = APIRouter()
+
+WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
+def today() -> date:
+    return achievements.local_today()
+
+
+def todays_list(db: Session, kid_id: int, day: date | None = None) -> list[tuple[models.RequiredChore, bool]]:
+    """(must-do, ticked?) for every active must-do that applies to the kid on `day`."""
+    day = day or today()
+    chores = db.execute(
+        select(models.RequiredChore)
+        .where(models.RequiredChore.kid_id == kid_id, models.RequiredChore.is_active.is_(True))
+        .order_by(models.RequiredChore.sort_order, models.RequiredChore.id)
+    ).scalars().all()
+    chores = [c for c in chores if c.applies_on(day.weekday())]
+    if not chores:
+        return []
+    ticked = set(db.execute(
+        select(models.RequiredCheck.required_chore_id).where(
+            models.RequiredCheck.day == day,
+            models.RequiredCheck.required_chore_id.in_([c.id for c in chores]),
+        )
+    ).scalars())
+    return [(c, c.id in ticked) for c in chores]
+
+
+def still_to_do(db: Session, kid_id: int) -> list[models.RequiredChore]:
+    return [c for c, done in todays_list(db, kid_id) if not done]
+
+
+def gate_open(db: Session, kid_id: int) -> bool:
+    """True when the kid may earn points today (all of today's must-dos ticked)."""
+    return not still_to_do(db, kid_id)
+
+
+def gate_message(db: Session, kid: models.Kid) -> str:
+    left = still_to_do(db, kid.id)
+    names = ", ".join(f"{c.emoji} {c.name}" for c in left)
+    return f"Finish your must-do chores first: {names}"
+
+
+def progress(db: Session, kid_ids: list[int]) -> dict[int, tuple[int, int]]:
+    """kid_id -> (ticked, total) for today, only for kids with must-dos today."""
+    out = {}
+    for kid_id in kid_ids:
+        items = todays_list(db, kid_id)
+        if items:
+            out[kid_id] = (sum(1 for _, done in items if done), len(items))
+    return out
+
+
+def tick(db: Session, chore: models.RequiredChore, by_parent: bool = False) -> bool:
+    """Tick a must-do for today. Returns False if it was already ticked. Caller commits."""
+    day = today()
+    exists = db.execute(select(models.RequiredCheck.id).where(
+        models.RequiredCheck.required_chore_id == chore.id, models.RequiredCheck.day == day
+    )).first()
+    if exists:
+        return False
+    db.add(models.RequiredCheck(required_chore_id=chore.id, day=day, by_parent=by_parent))
+    db.flush()
+    return True
+
+
+def _after_ticks(db: Session, kid: models.Kid) -> str:
+    """Once the gate opens, pay held quiz points. Returns a message for the kid."""
+    if not gate_open(db, kid.id):
+        return ""
+    from app import badges, reading  # local import: reading imports this module
+
+    paid = reading.release_held_points(db, kid)
+    db.commit()
+    badges.sync_all(db)
+    extra = f" Your held quiz points (+{paid}) were added." if paid else ""
+    return f"🎉 All must-dos done! You can earn points today.{extra}"
+
+
+# ---------------------------------------------------------------------------
+# Kid route
+# ---------------------------------------------------------------------------
+
+
+@router.post("/kid/{kid_id}/must-do")
+def kid_tick_must_dos(
+    kid_id: int,
+    request: Request,
+    required_ids: Annotated[list[int], Form()] = [],  # noqa: B006 - FastAPI form list
+    kid_pin: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
+) -> RedirectResponse:
+    """The kid ticks one or more of today's must-dos (PIN when kid PINs are required)."""
+    from app.main import _kid_pin_error  # local import: main includes this router
+
+    kid = db.get(models.Kid, kid_id)
+    if kid is None:
+        return redirect("/", error="Unknown kid.")
+    back = f"/kid/{kid_id}"
+    if not required_ids:
+        return redirect(back, error="Tick at least one must-do you finished.")
+    problem = _kid_pin_error(kid, kid_pin)
+    if problem:
+        return redirect(back, error=problem)
+    todays = {c.id: c for c, _ in todays_list(db, kid.id)}
+    ticked = 0
+    for rid in required_ids:
+        chore = todays.get(rid)
+        if chore is not None and tick(db, chore):
+            ticked += 1
+    db.commit()
+    if not ticked:
+        return redirect(back, error="Those must-dos were already ticked.")
+    done_msg = _after_ticks(db, kid)
+    left = still_to_do(db, kid.id)
+    if done_msg:
+        return redirect(back, msg=done_msg)
+    return redirect(back, msg=f"👍 Nice! {len(left)} must-do{'s' if len(left) != 1 else ''} left today.")
+
+
+# ---------------------------------------------------------------------------
+# Parent routes (included in main.py behind the parent gate)
+# ---------------------------------------------------------------------------
+
+
+def _days_from_form(days: list[str]) -> str:
+    return "".join(sorted({d for d in days if d in "0123456" and len(d) == 1}))
+
+
+@parent_router.get("/parent/must-dos", response_class=HTMLResponse)
+def parent_must_dos(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
+    kids = db.execute(select(models.Kid).order_by(models.Kid.name)).scalars().all()
+    chores = db.execute(
+        select(models.RequiredChore).options(selectinload(models.RequiredChore.kid))
+        .order_by(models.RequiredChore.kid_id, models.RequiredChore.sort_order, models.RequiredChore.id)
+    ).scalars().all()
+    today_status = {k.id: todays_list(db, k.id) for k in kids}
+    return render(
+        request, "parent_must_dos.html",
+        kids=kids, chores=chores, today_status=today_status, weekdays=WEEKDAYS,
+        today_name=WEEKDAYS[today().weekday()],
+    )
+
+
+@parent_router.post("/parent/must-dos/add")
+def parent_must_dos_add(
+    name: Annotated[str, Form()],
+    kid_ids: Annotated[list[int], Form()] = [],  # noqa: B006
+    days: Annotated[list[str], Form()] = [],  # noqa: B006
+    emoji: Annotated[str, Form()] = "✅",
+    db: Session = Depends(get_db),
+) -> RedirectResponse:
+    name = name.strip()[:128]
+    day_str = _days_from_form(days)
+    if not name or not kid_ids or not day_str:
+        return redirect("/parent/must-dos", error="Give it a name, pick at least one kid and one day.")
+    kids = [db.get(models.Kid, k) for k in kid_ids]
+    for kid in filter(None, kids):
+        db.add(models.RequiredChore(kid_id=kid.id, name=name, emoji=(emoji.strip() or "✅")[:8], days=day_str))
+    db.commit()
+    who = ", ".join(k.name for k in kids if k)
+    return redirect("/parent/must-dos", msg=f"Added must-do '{name}' for {who}.")
+
+
+@parent_router.post("/parent/must-dos/{chore_id}/edit")
+def parent_must_dos_edit(
+    chore_id: int,
+    name: Annotated[str, Form()],
+    days: Annotated[list[str], Form()] = [],  # noqa: B006
+    emoji: Annotated[str, Form()] = "✅",
+    is_active: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
+) -> RedirectResponse:
+    chore = db.get(models.RequiredChore, chore_id)
+    day_str = _days_from_form(days)
+    if chore is None:
+        return redirect("/parent/must-dos", error="Must-do not found.")
+    if not name.strip() or not day_str:
+        return redirect("/parent/must-dos", error="A must-do needs a name and at least one day.")
+    chore.name = name.strip()[:128]
+    chore.emoji = (emoji.strip() or "✅")[:8]
+    chore.days = day_str
+    chore.is_active = is_active == "on"
+    db.commit()
+    return redirect("/parent/must-dos", msg=f"Updated '{chore.name}'.")
+
+
+@parent_router.post("/parent/must-dos/{chore_id}/delete")
+def parent_must_dos_delete(chore_id: int, db: Session = Depends(get_db)) -> RedirectResponse:
+    chore = db.get(models.RequiredChore, chore_id)
+    if chore is None:
+        return redirect("/parent/must-dos", error="Must-do not found.")
+    db.delete(chore)
+    db.commit()
+    return redirect("/parent/must-dos", msg=f"Removed must-do '{chore.name}'.")
+
+
+@parent_router.post("/parent/must-dos/{chore_id}/toggle")
+def parent_must_dos_toggle(chore_id: int, db: Session = Depends(get_db)) -> RedirectResponse:
+    """Parent ticks (or unticks) a must-do for today on the kid's behalf."""
+    chore = db.get(models.RequiredChore, chore_id)
+    if chore is None:
+        return redirect("/parent/must-dos", error="Must-do not found.")
+    check = db.execute(select(models.RequiredCheck).where(
+        models.RequiredCheck.required_chore_id == chore.id, models.RequiredCheck.day == today()
+    )).scalars().first()
+    if check is not None:
+        db.delete(check)
+        db.commit()
+        return redirect("/parent/must-dos", msg=f"Unticked '{chore.name}' for {chore.kid.name}.")
+    tick(db, chore, by_parent=True)
+    db.commit()
+    msg = _after_ticks(db, chore.kid) or f"Ticked '{chore.name}' for {chore.kid.name}."
+    return redirect("/parent/must-dos", msg=msg)

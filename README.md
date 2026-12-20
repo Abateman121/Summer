@@ -21,6 +21,14 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
 - **Per-redemption cost override** — the parent can discount a reward at
   approval time.
 
+### Must-do chores
+- **Parent → Must-dos:** everyday chores per kid and weekday (no points).
+  Kids tick them on their page; parents can tick or untick for them.
+- Until all of today's must-dos are ticked, a kid **can't submit chores for
+  points** and **reading quiz points are held** (paid when the last one is
+  ticked that day). Days without must-dos have no gate; parent awards are
+  never blocked. Home page cards show today's progress.
+
 ### Kid-driven flow (parent-approved)
 - **Kid-initiated chore submissions** — kid picks a chore, adds an
   optional note, sends to the parent for approval.

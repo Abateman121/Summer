@@ -545,3 +545,62 @@ def test_badges_pay_rewards_once_and_weekly_champions_settle_once(client):
         assert sorted(r.points_earned for r in rewards) == sorted([1, 2, 10])  # first steps, 50 pts, champion
     page = client.get(f"/kid/{a_id}").text
     assert "Champion of the Week" in page and "+10 pts each week" in page and "✅ +2 pts" in page
+
+
+def test_must_dos_gate_points_until_done(client):
+    from app import achievements, required
+
+    with _db() as db:
+        kid = models.Kid(name="MustDo", pin=__import__("app.auth", fromlist=["hash_secret"]).hash_secret("5555"))
+        chore = models.Chore(name="Gate test chore", points=10)
+        db.add_all([kid, chore])
+        db.commit()
+        kid_id, chore_id = kid.id, chore.id
+        book_id = db.execute(select(models.Book.id).where(models.Book.title == "Points Book")).scalar_one()
+    today = str(achievements.local_today().weekday())
+    other_day = str((achievements.local_today().weekday() + 1) % 7)
+
+    # A must-do that isn't for today: no gate
+    r = client.post("/parent/must-dos/add", data={"name": "Tomorrow only", "kid_ids": [kid_id], "days": [other_day]},
+                    follow_redirects=False)
+    assert "Added" in r.headers["location"]
+    with _db() as db:
+        assert required.gate_open(db, kid_id)
+    # Two must-dos for today: gate closed
+    client.post("/parent/must-dos/add", data={"name": "Make bed", "kid_ids": [kid_id], "days": [today]})
+    client.post("/parent/must-dos/add", data={"name": "Brush teeth", "kid_ids": [kid_id], "days": list("0123456")})
+    with _db() as db:
+        items = required.todays_list(db, kid_id)
+        assert [c.name for c, _ in items] == ["Make bed", "Brush teeth"]
+        bed, teeth = (c.id for c, _ in items)
+        assert not required.gate_open(db, kid_id)
+    page = client.get(f"/kid/{kid_id}").text
+    assert "Today's must-dos 0/2" in page and "Make bed" in page
+    assert "Must-dos 0/2" in client.get("/").text
+
+    # Chore requests are blocked and say what's left
+    r = client.post(f"/kid/{kid_id}/request-chore", data={"chore_id": chore_id}, follow_redirects=False)
+    assert "must-do" in r.headers["location"] and "Make+bed" in r.headers["location"]
+    # Quiz points are held
+    reader = TestClient(app)
+    attempt_id, _ = _take(reader, book_id, [0] * 5, kid_id, "5555")
+    with _db() as db:
+        a = db.get(models.QuizAttempt, attempt_id)
+        assert a.points_held and a.points_awarded == 0
+    assert "points are waiting" in reader.get(f"/reading/attempt/{attempt_id}").text
+
+    # Kid ticks one (no PIN needed: KID_PIN_REQUIRED is off in tests), parent ticks the other
+    r = client.post(f"/kid/{kid_id}/must-do", data={"required_ids": [bed]}, follow_redirects=False)
+    assert "1+must-do+left" in r.headers["location"]
+    r = client.post(f"/parent/must-dos/{teeth}/toggle", follow_redirects=False)
+    assert "All+must-dos+done" in r.headers["location"] and "held+quiz+points+%28%2B8%29" in r.headers["location"]
+    with _db() as db:
+        a = db.get(models.QuizAttempt, attempt_id)
+        assert not a.points_held and a.points_awarded == 8  # 4/5 (Q4 was corrected) = 80% of 10
+        assert required.gate_open(db, kid_id)
+    r = client.post(f"/kid/{kid_id}/request-chore", data={"chore_id": chore_id}, follow_redirects=False)
+    assert "approval" in r.headers["location"]
+    # Untick: gate closes again
+    client.post(f"/parent/must-dos/{teeth}/toggle")
+    with _db() as db:
+        assert not required.gate_open(db, kid_id)

@@ -1444,3 +1444,19 @@ h1 { color: var(--text); }
   position: absolute; top: -6px; right: -10px; font-size: 0.7rem; font-weight: 800; padding: 1px 5px;
   border-radius: 999px; background: var(--gold); color: #1e1b2e;
 }
+
+/* Must-do chores (v0.12.0) */
+.must-dos { border-left: 6px solid var(--reward); }
+.must-dos-done { border-left-color: var(--success); }
+.must-do-list { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 8px; }
+.must-do-list li { font-size: 1.1rem; }
+.must-do-list label { display: flex; gap: 10px; align-items: center; cursor: pointer; padding: 6px 0; }
+.must-do-list input[type="checkbox"] { width: 24px; height: 24px; }
+.must-do-done { color: var(--text-muted); text-decoration: line-through; display: flex; gap: 10px; }
+.kid-must-dos { margin-top: 6px; font-size: 0.85rem; font-weight: 700; color: var(--reward-dark); }
+.kid-must-dos-done { color: var(--success-dark); }
+.must-do-today { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.must-do-today:last-child { border-bottom: 0; }
+.must-do-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.check-row { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.check-row label { font-weight: 400; display: flex; gap: 4px; align-items: center; }

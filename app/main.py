@@ -42,7 +42,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.background import BackgroundTask
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import achievements, admin, models, notify, reading
+from app import achievements, admin, models, notify, reading, required
 from app import badges as badge_awards
 from app.auth import (
     SESSION_KEY,
@@ -156,6 +156,7 @@ app.add_middleware(
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.include_router(admin.router)
 app.include_router(reading.router)
+app.include_router(required.router)
 
 
 def _utcnow() -> datetime:
@@ -474,6 +475,7 @@ def home(request: Request, db: Session = Depends(get_db), board: str = "week") -
         "index.html",
         leaderboard=_leaderboard(db),
         home_banner=notify.get_setting(db, HOME_BANNER_KEY),
+        must_do_progress=required.progress(db, list(db.execute(select(models.Kid.id)).scalars())),
         all_time=all_time,
         top=_all_time_leaderboard(db) if all_time else None,
     )
@@ -600,6 +602,7 @@ def kid_detail(kid_id: int, request: Request, db: Session = Depends(get_db)) -> 
         balance=balance,
         streak=streak,
         badges=badges,
+        must_dos=required.todays_list(db, kid.id),
         lifetime_earned=achievements.compute_lifetime_earned(completions),
         this_week=this_week,
         goal=_goal_progress(kid, balance),
@@ -1070,6 +1073,9 @@ def kid_request_chore(
     kid = db.get(models.Kid, kid_id)
     if not kid:
         return _redirect("/", error="Unknown kid.")
+
+    if not required.gate_open(db, kid.id):
+        return _redirect(f"/kid/{kid_id}", error=required.gate_message(db, kid))
 
     pin_error = _kid_pin_error(kid, kid_pin)
     if pin_error:
@@ -2315,3 +2321,4 @@ def pwa_manifest() -> JSONResponse:
 # Reading-quiz parent pages (app/reading.py) sit behind the same gate as
 # every other parent route.
 app.include_router(reading.parent_router, dependencies=[Depends(_require_parent_or_redirect)])
+app.include_router(required.parent_router, dependencies=[Depends(_require_parent_or_redirect)])

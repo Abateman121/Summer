@@ -21,6 +21,12 @@
           {% if entry.weekly_spent %}&middot; {{ entry.weekly_spent }} redeemed{% endif %}
         {% endif %}
       </div>
+      {% if must_do_progress and entry.kid.id in must_do_progress %}
+        {% set md = must_do_progress[entry.kid.id] %}
+        <div class="kid-must-dos {{ 'kid-must-dos-done' if md[0] == md[1] else '' }}">
+          {{ '✅ Must-dos done' if md[0] == md[1] else '⏳ Must-dos ' ~ md[0] ~ '/' ~ md[1] }}
+        </div>
+      {% endif %}
       {% if entry.goal %}
         <div class="goal-mini" title="Saving for {{ entry.goal.reward.name }}">
           <span>{{ entry.goal.reward.emoji }} {{ entry.goal.percent }}%</span>
