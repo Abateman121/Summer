@@ -471,6 +471,7 @@ def home(request: Request, db: Session = Depends(get_db), board: str = "week") -
         request,
         "index.html",
         leaderboard=_leaderboard(db),
+        home_banner=notify.get_setting(db, HOME_BANNER_KEY),
         all_time=all_time,
         top=_all_time_leaderboard(db) if all_time else None,
     )
@@ -824,7 +825,24 @@ def parent_dashboard(request: Request, db: Session = Depends(get_db)) -> HTMLRes
         balances=_kid_balances(db),
         pending_completions=pending_completions,
         pending_redemptions=pending_redemptions,
+        home_banner=notify.get_setting(db, HOME_BANNER_KEY),
     )
+
+
+HOME_BANNER_KEY = "home_banner"
+
+
+@app.post("/parent/banner", dependencies=[Depends(_require_parent_or_redirect)])
+def parent_banner(
+    banner: Annotated[str, Form()] = "",
+    clear: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
+) -> RedirectResponse:
+    """Set or clear the note shown on the home page above the leaderboard."""
+    text = "" if clear else banner.strip()[:500]
+    notify.set_setting(db, HOME_BANNER_KEY, text)
+    db.commit()
+    return _redirect("/parent", msg="Home page note updated." if text else "Home page note removed.")
 
 
 def _daily_block(db: Session, kid: models.Kid, chore: models.Chore) -> str | None:
@@ -1560,6 +1578,9 @@ def parent_kids_edit(
     pin: Annotated[str, Form()] = "",
     clear_pin: Annotated[str, Form()] = "",
     quiz_min_level: Annotated[str, Form()] = "",
+    quiz_multiplier: Annotated[str, Form()] = "1",
+    quiz_limit: Annotated[str, Form()] = "",
+    quiz_limit_period: Annotated[str, Form()] = "day",
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
     kid = db.get(models.Kid, kid_id)
@@ -1571,6 +1592,15 @@ def parent_kids_edit(
         return _redirect("/parent/kids", error="The quiz points level must be a number like 5 or 4.5.")
     if min_level is not None and not 0 <= min_level <= 15:
         return _redirect("/parent/kids", error="The quiz points level must be between 0 and 15.")
+    try:
+        multiplier = float(quiz_multiplier) if quiz_multiplier.strip() else 1.0
+        limit = int(quiz_limit) if quiz_limit.strip() else None
+    except ValueError:
+        return _redirect("/parent/kids", error="The points multiplier must be a number like 1 or 0.5, and the quiz limit a whole number.")
+    if not 0 <= multiplier <= 10:
+        return _redirect("/parent/kids", error="The points multiplier must be between 0 and 10.")
+    if limit is not None and limit < 1:
+        return _redirect("/parent/kids", error="The quiz limit must be 1 or more (leave it blank for no limit).")
     pin = pin.strip()
     if pin and clear_pin != "yes" and not valid_kid_pin(pin):
         return _redirect("/parent/kids", error="A kid PIN must be 4-12 digits.")
@@ -1580,6 +1610,9 @@ def parent_kids_edit(
     kid.color = color or kid.color
     kid.avatar_emoji = avatar_emoji or kid.avatar_emoji
     kid.quiz_min_level = min_level
+    kid.quiz_multiplier = multiplier
+    kid.quiz_limit = limit
+    kid.quiz_limit_period = "week" if quiz_limit_period == "week" else "day"
     # Update PIN: clear if checkbox set, else set if provided, else keep
     if clear_pin == "yes":
         kid.pin = None

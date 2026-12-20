@@ -36,6 +36,11 @@ class Kid(Base):
     # Reading quizzes only pay points for books at this AR level or higher
     # (None = any level), e.g. 5.0 for a kid who reads at a 5th-8th grade level.
     quiz_min_level: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)
+    # Quiz points are multiplied by this (1 = full, 0.5 = half).
+    quiz_multiplier: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
+    # At most this many new quizzes per day or week ("day" / "week"); None = no limit.
+    quiz_limit: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    quiz_limit_period: Mapped[str] = mapped_column(String(8), default="day", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
 
     goal_reward: Mapped["Reward | None"] = relationship(foreign_keys=[goal_reward_id])

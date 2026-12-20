@@ -1415,3 +1415,23 @@ h1 { color: var(--text); }
 .form-row.fix-option { display: flex; flex-direction: row; gap: 10px; align-items: center; }
 .fix-option label { flex: none; display: flex; gap: 4px; align-items: center; font-weight: 600; }
 .form-row.fix-option input[type="text"] { flex: 1; min-width: 0; width: auto; }
+
+/* Home page note and per-kid quiz settings (v0.10.0) */
+.home-banner {
+  white-space: pre-line; font-size: 1.1rem; font-weight: 600; line-height: 1.4;
+  margin-bottom: 16px; padding: 14px 18px; border-radius: var(--radius);
+  background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%); color: #1e1b2e;
+  border-left: 6px solid var(--reward); box-shadow: var(--shadow);
+}
+:root[data-theme="dark"] .home-banner { background: linear-gradient(135deg, #3b2f0a 0%, #4a3a0c 100%); color: var(--text); }
+.banner-editor summary { cursor: pointer; margin: 0; }
+.banner-preview { font-weight: 400; color: var(--text-muted); }
+.banner-editor textarea {
+  width: 100%; font: inherit; padding: 10px 12px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border); background: var(--bg-card); color: var(--text);
+}
+.quiz-settings { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 12px 4px; margin: 8px 0; }
+.quiz-settings legend { font-weight: 700; padding: 0 4px; }
+.limit-row { display: flex; gap: 8px; }
+.limit-row input { flex: 1; min-width: 0; }
+.quiz-limit-reached { font-weight: 700; padding: 12px; border-radius: var(--radius-sm); background: var(--bg); text-align: center; }

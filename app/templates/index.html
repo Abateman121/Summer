@@ -10,6 +10,10 @@
   <button type="button" class="print-button no-print" onclick="window.print()">🖨️ Print</button>
 </header>
 
+{% if home_banner %}
+<section class="home-banner" role="note">{{ home_banner }}</section>
+{% endif %}
+
 {% if leaderboard %}
 <section class="leaderboard">
   <h2 class="section-title">

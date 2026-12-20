@@ -26,11 +26,17 @@
 
 <section class="card">
   {% if reader %}
+    {% set unfinished = attempts|selectattr('finished_at', 'none')|list %}
+    {% if limit and limit.left <= 0 and not unfinished %}
+      <p class="quiz-limit-reached">⏳ {{ limit.message }}</p>
+    {% else %}
     <form method="post" action="/reading/book/{{ book.id }}/start">
       <button type="submit" class="btn btn-primary btn-large quiz-start">
-        {{ reader.avatar_emoji }} Start the quiz, {{ reader.name }}!
+        {{ reader.avatar_emoji }} {{ 'Finish' if unfinished else 'Start' }} the quiz, {{ reader.name }}!
       </button>
     </form>
+    {% if limit and not unfinished %}<p class="muted small">{{ limit.message }}</p>{% endif %}
+    {% endif %}
     <p class="muted small">Not {{ reader.name }}? <a href="/reading/switch?next=/reading/book/{{ book.id }}">Switch reader</a></p>
 
     {% if attempts %}

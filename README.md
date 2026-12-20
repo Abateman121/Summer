@@ -53,6 +53,10 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
 - **Points:** a quiz is worth the book's AR points × 10, halved for books at
   AR level 5 and up (at least 5). Each kid can have a "quiz points from AR
   level" (Parent → Kids): below it they can take quizzes but earn nothing.
+- Per kid (Parent → Kids): a **points multiplier** (1 = full, 0.5 = half)
+  and an optional **limit of N quizzes per day or per week**.
+- Parents can put a **note on the home page** above the leaderboard
+  (Parent → Home page note): a hot chore, a reminder or a quote.
   100% pays all of it, 80–99% pays 80%, 60–79% pays 60%, below 60% nothing
   (60% is the pass mark). Each book pays once per kid; a better retake pays
   the difference. Points land in the balance right away, as approved

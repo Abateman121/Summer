@@ -28,6 +28,22 @@
 </section>
 {% endif %}
 
+<section class="card">
+  <details class="banner-editor">
+    <summary class="section-title">📣 Home page note{% if home_banner %}: <span class="banner-preview">{{ home_banner|truncate(60) }}</span>{% else %} <span class="muted small">(none)</span>{% endif %}</summary>
+    <form method="post" action="/parent/banner" class="stack-form">
+      <div class="form-row">
+        <label for="home-banner">Shown on the home page above the leaderboard: a hot chore, a reminder or a quote.</label>
+        <textarea name="banner" id="home-banner" rows="3" maxlength="500" placeholder="🔥 Hot chore: mowing the lawn is worth 30 points this week!">{{ home_banner }}</textarea>
+      </div>
+      <div class="row-actions">
+        <button type="submit" class="btn btn-primary">Save note</button>
+        {% if home_banner %}<button type="submit" name="clear" value="1" class="btn btn-ghost">Remove note</button>{% endif %}
+      </div>
+    </form>
+  </details>
+</section>
+
 {% if pending_completions %}
 <section class="card">
   <h2 class="section-title">⏳ Pending chore approvals ({{ pending_completions|length }})</h2>

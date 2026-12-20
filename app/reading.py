@@ -32,7 +32,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import models, notify
+from app import achievements, models, notify
 from app.auth import clear_failed_attempts, lockout_remaining, record_failed_attempt, verify_secret
 from app.database import _DATA_DIR, get_db, sqlite_path
 from app.web import base_url, redirect, render
@@ -150,7 +150,36 @@ def quiz_points(book: models.Book, kid: models.Kid | None = None) -> int:
     raw = (book.ar_points or 0) * 10
     if book.ar_level is not None and book.ar_level >= HALF_POINTS_LEVEL:
         raw /= 2
-    return max(MIN_QUIZ_POINTS, round(raw))
+    full = max(MIN_QUIZ_POINTS, round(raw))
+    mult = kid.quiz_multiplier if kid is not None and kid.quiz_multiplier is not None else 1.0
+    return round(full * mult)
+
+
+def quiz_limit_status(db: Session, kid: models.Kid) -> dict | None:
+    """How many new quizzes the kid may still start today / this week.
+
+    None when the kid has no limit. Every started attempt counts (retakes
+    too); resuming an unfinished one doesn't start a new attempt.
+    """
+    if not kid.quiz_limit:
+        return None
+    week = kid.quiz_limit_period == "week"
+    start, end = achievements.week_bounds() if week else achievements.day_bounds()
+    used = db.execute(
+        select(func.count(models.QuizAttempt.id)).where(
+            models.QuizAttempt.kid_id == kid.id, models.QuizAttempt.started_at >= start,
+            models.QuizAttempt.started_at < end,
+        )
+    ).scalar_one()
+    left = max(0, kid.quiz_limit - used)
+    period = "this week" if week else "today"
+    again = "on Monday" if week else "tomorrow"
+    noun = "quiz" if kid.quiz_limit == 1 else "quizzes"
+    message = (
+        f"{kid.name} has used all {kid.quiz_limit} {noun} for {period}. Come back {again}!" if left == 0
+        else f"{left} of {kid.quiz_limit} {noun} left {period}."
+    )
+    return {"used": used, "left": left, "limit": kid.quiz_limit, "message": message}
 
 
 def earns_points(book: models.Book, kid: models.Kid | None) -> bool:
@@ -275,6 +304,7 @@ def reading_book(book_id: int, request: Request, db: Session = Depends(get_db)) 
         "reading_book.html",
         book=book,
         full_points=quiz_points(book, reader),
+        limit=quiz_limit_status(db, reader) if reader else None,
         pass_pct=PASS_PCT,
         quiz=quiz,
         question_count=len(quiz.questions),
@@ -316,6 +346,9 @@ def reading_start(
         )
     ).scalars().first()
     if attempt is None:
+        limit = quiz_limit_status(db, reader)
+        if limit and limit["left"] <= 0:
+            return redirect(f"/reading/book/{book_id}", error=limit["message"])
         attempt = models.QuizAttempt(kid_id=reader.id, quiz_id=quiz.id, total=len(quiz.questions))
         db.add(attempt)
         db.commit()

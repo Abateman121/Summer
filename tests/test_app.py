@@ -465,3 +465,41 @@ def test_reading_points_levels(client):
     client.post(f"/parent/kids/{pat.id}/edit", data={**form, "quiz_min_level": ""})
     with _db() as db:
         assert db.get(models.Kid, pat.id).quiz_min_level is None
+
+
+def test_reading_multiplier_limits_and_banner(client):
+    from app.reading import quiz_points
+
+    mth = models.Book(title="MTH", ar_points=1.0, ar_level=2.7)
+    assert quiz_points(mth, models.Kid(name="a", quiz_multiplier=1.0)) == 10
+    assert quiz_points(mth, models.Kid(name="b", quiz_multiplier=0.5)) == 5
+    assert quiz_points(mth, models.Kid(name="c", quiz_multiplier=0.2)) == 2
+
+    with _db() as db:
+        kid = models.Kid(name="Limit", pin=__import__("app.auth", fromlist=["hash_secret"]).hash_secret("4444"))
+        db.add(kid)
+        db.commit()
+        kid_id = kid.id
+        book_id = db.execute(select(models.Book.id).where(models.Book.title == "Points Book")).scalar_one()
+        form = {"name": "Limit", "color": kid.color, "avatar_emoji": kid.avatar_emoji}
+    r = client.post(f"/parent/kids/{kid_id}/edit", data={**form, "quiz_multiplier": "0.5", "quiz_limit": "1", "quiz_limit_period": "week"},
+                    follow_redirects=False)
+    assert "error" not in r.headers["location"]
+    with _db() as db:
+        k = db.get(models.Kid, kid_id)
+        assert (k.quiz_multiplier, k.quiz_limit, k.quiz_limit_period) == (0.5, 1, "week")
+    assert "error" in client.post(f"/parent/kids/{kid_id}/edit", data={**form, "quiz_multiplier": "x"},
+                                  follow_redirects=False).headers["location"]
+    reader = TestClient(app)
+    _take(reader, book_id, [0] * 5, kid_id, "4444")  # first quiz this week: allowed
+    assert _quiz_points(kid_id) == 4  # 4/5 (Q4 was corrected to C earlier) = 80% of 10, x 0.5
+    page = reader.get(f"/reading/book/{book_id}").text
+    assert "used all 1 quiz for this week" in page and "Start the quiz" not in page
+    r = reader.post(f"/reading/book/{book_id}/start", follow_redirects=False)
+    assert "used+all" in r.headers["location"]  # second one is refused
+
+    # Home page note
+    client.post("/parent/banner", data={"banner": "🔥 Hot chore: mow the lawn for 30 points!"})
+    assert "Hot chore: mow the lawn" in TestClient(app).get("/").text
+    client.post("/parent/banner", data={"banner": "x", "clear": "1"})
+    assert "home-banner" not in TestClient(app).get("/").text
