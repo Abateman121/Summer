@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from app import achievements
 from app.auth import ADMIN_SESSION_KEY, is_authenticated, require_kid_pin
 
-APP_VERSION = "0.12.2"
+APP_VERSION = "0.12.3"
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"

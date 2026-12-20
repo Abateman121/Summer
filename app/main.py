@@ -475,7 +475,7 @@ def home(request: Request, db: Session = Depends(get_db), board: str = "week") -
         "index.html",
         leaderboard=_leaderboard(db),
         home_banner=notify.get_setting(db, HOME_BANNER_KEY),
-        must_do_progress=required.progress(db, list(db.execute(select(models.Kid.id)).scalars())),
+        must_do_status=required.status(db, list(db.execute(select(models.Kid.id)).scalars())),
         all_time=all_time,
         top=_all_time_leaderboard(db) if all_time else None,
     )
@@ -497,6 +497,7 @@ def embed_kids(
         request,
         "embed_kids.html",
         leaderboard=_all_time_leaderboard(db) if all_time else _leaderboard(db),
+        must_do_status=required.status(db, list(db.execute(select(models.Kid.id)).scalars())),
         cards_all_time=all_time,
         theme="dark" if theme == "dark" else "light",
         refresh=min(max(refresh, 15), 3600),
