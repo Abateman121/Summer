@@ -440,3 +440,28 @@ def test_reading_points_flags_and_corrections(client, monkeypatch):
     client.post(f"/parent/reading/flag/{flag2.id}/approve")
     with _db() as db:
         assert db.get(models.QuizFlag, flag2.id).status == models.FLAG_APPROVED
+
+
+def test_reading_points_levels(client):
+    from app.reading import points_for, quiz_points
+
+    wof = models.Book(title="Wings", ar_points=10.0, ar_level=5.3)  # 100 -> half from level 5
+    mth = models.Book(title="MTH", ar_points=1.0, ar_level=2.7)
+    assert quiz_points(wof) == 50 and points_for(wof, 80) == 40
+    assert quiz_points(models.Book(title="tiny", ar_points=0.5, ar_level=5.0)) == 5  # still at least 5
+    rose = models.Kid(name="R", quiz_min_level=5.0)
+    assert quiz_points(mth, rose) == 0 and points_for(mth, 100, rose) == 0
+    assert quiz_points(wof, rose) == 50
+    assert quiz_points(models.Book(title="no level", ar_points=1.0), rose) == 0
+    # Parents set the level on Manage Kids; blank clears it
+    with _db() as db:
+        pat = db.execute(select(models.Kid).where(models.Kid.name == "Pat")).scalar_one()
+        form = {"name": pat.name, "color": pat.color, "avatar_emoji": pat.avatar_emoji}
+    client.post(f"/parent/kids/{pat.id}/edit", data={**form, "quiz_min_level": "5"})
+    with _db() as db:
+        assert db.get(models.Kid, pat.id).quiz_min_level == 5.0
+    r = client.post(f"/parent/kids/{pat.id}/edit", data={**form, "quiz_min_level": "abc"}, follow_redirects=False)
+    assert "error" in r.headers["location"]
+    client.post(f"/parent/kids/{pat.id}/edit", data={**form, "quiz_min_level": ""})
+    with _db() as db:
+        assert db.get(models.Kid, pat.id).quiz_min_level is None

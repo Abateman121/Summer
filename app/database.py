@@ -92,6 +92,8 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     # reading quiz points (v0.8.0)
     ("chores", "is_system", "BOOLEAN NOT NULL DEFAULT 0"),
     ("quiz_attempts", "points_awarded", "INTEGER NOT NULL DEFAULT 0"),
+    # per-kid minimum AR level for quiz points (v0.9.0)
+    ("kids", "quiz_min_level", "FLOAT"),
 ]
 
 _ADDED_INDEXES: list[str] = [

@@ -1559,11 +1559,18 @@ def parent_kids_edit(
     avatar_emoji: Annotated[str, Form()],
     pin: Annotated[str, Form()] = "",
     clear_pin: Annotated[str, Form()] = "",
+    quiz_min_level: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
     kid = db.get(models.Kid, kid_id)
     if not kid:
         return _redirect("/parent/kids", error="Kid not found.")
+    try:
+        min_level = float(quiz_min_level) if quiz_min_level.strip() else None
+    except ValueError:
+        return _redirect("/parent/kids", error="The quiz points level must be a number like 5 or 4.5.")
+    if min_level is not None and not 0 <= min_level <= 15:
+        return _redirect("/parent/kids", error="The quiz points level must be between 0 and 15.")
     pin = pin.strip()
     if pin and clear_pin != "yes" and not valid_kid_pin(pin):
         return _redirect("/parent/kids", error="A kid PIN must be 4-12 digits.")
@@ -1572,6 +1579,7 @@ def parent_kids_edit(
     kid.name = name.strip()[:64] or kid.name
     kid.color = color or kid.color
     kid.avatar_emoji = avatar_emoji or kid.avatar_emoji
+    kid.quiz_min_level = min_level
     # Update PIN: clear if checkbox set, else set if provided, else keep
     if clear_pin == "yes":
         kid.pin = None

@@ -19,7 +19,7 @@
     <p class="book-facts">
       {% if book.ar_level is not none %}<span class="badge-tag">Level {{ '%.1f'|format(book.ar_level) }}</span>{% endif %}
       <span class="badge-tag">{{ question_count }} questions</span>
-      <span class="badge-tag">⭐ Up to {{ full_points }} points</span>
+      {% if full_points %}<span class="badge-tag">⭐ Up to {{ full_points }} points</span>{% else %}<span class="badge-tag">No points for {{ reader.name }} (level {{ "%g"|format(reader.quiz_min_level) }}+ only)</span>{% endif %}
     </p>
   </div>
 </section>

@@ -10,9 +10,11 @@ Timing is measured on the server: an attempt remembers which question is
 on screen and when it was first shown, so a reload doesn't restart the
 clock and a kid can't fake a time.
 
-Points: a quiz is worth the book's AR points x 10 (at least 5). A score of
-100% pays all of it, 80-99% pays 80%, 60-79% pays 60%, below 60% nothing
-(60% is also the pass mark). Each book pays once per kid: a better retake
+Points: a quiz is worth the book's AR points x 10, halved for books at AR
+level 5 and up (at least 5). A score of 100% pays all of it, 80-99% pays
+80%, 60-79% pays 60%, below 60% nothing (60% is also the pass mark). A kid
+with a quiz points level (Kid.quiz_min_level) earns nothing for books below
+it. Each book pays once per kid: a better retake
 only pays the difference. Points are logged as approved completions of a
 hidden system chore, so balances, leaderboards and history need no changes.
 """
@@ -42,6 +44,7 @@ READER_KEY = "reader"
 READER_SECONDS = 30 * 60  # a picked reader is remembered this long after their last quiz step
 PASS_PCT = 60  # also the lowest score that earns points; replaces the per-quiz passing_pct
 MIN_QUIZ_POINTS = 5
+HALF_POINTS_LEVEL = 5.0  # books at this AR level and up pay half points
 QUIZ_CHORE_NAME = "Reading quiz"
 
 
@@ -139,11 +142,22 @@ def fmt_seconds(seconds: float | None) -> str:
 # ---------------------------------------------------------------------------
 
 
-def quiz_points(book: models.Book) -> int:
-    """Full points for a book's quiz: AR points x 10, at least 5."""
-    if not book.ar_points:
-        return MIN_QUIZ_POINTS
-    return max(MIN_QUIZ_POINTS, round(book.ar_points * 10))
+def quiz_points(book: models.Book, kid: models.Kid | None = None) -> int:
+    """Full points for a book's quiz: AR points x 10 (halved from AR level 5),
+    at least 5. 0 if the book is below the kid's quiz points level."""
+    if not earns_points(book, kid):
+        return 0
+    raw = (book.ar_points or 0) * 10
+    if book.ar_level is not None and book.ar_level >= HALF_POINTS_LEVEL:
+        raw /= 2
+    return max(MIN_QUIZ_POINTS, round(raw))
+
+
+def earns_points(book: models.Book, kid: models.Kid | None) -> bool:
+    """Whether this kid earns points for this book (see Kid.quiz_min_level)."""
+    if kid is None or kid.quiz_min_level is None:
+        return True
+    return book.ar_level is not None and book.ar_level >= kid.quiz_min_level
 
 
 def score_factor(percent: int) -> float:
@@ -156,8 +170,8 @@ def score_factor(percent: int) -> float:
     return 0.0
 
 
-def points_for(book: models.Book, percent: int) -> int:
-    return round(quiz_points(book) * score_factor(percent))
+def points_for(book: models.Book, percent: int, kid: models.Kid | None = None) -> int:
+    return round(quiz_points(book, kid) * score_factor(percent))
 
 
 def quiz_chore(db: Session) -> models.Chore:
@@ -187,7 +201,7 @@ def award_points(db: Session, attempt: models.QuizAttempt) -> int:
         .join(models.Quiz)
         .where(models.QuizAttempt.kid_id == attempt.kid_id, models.Quiz.book_id == book.id)
     ).scalar_one()
-    gain = points_for(book, attempt.percent) - paid
+    gain = points_for(book, attempt.percent, attempt.kid) - paid
     if gain <= 0:
         return 0
     attempt.points_awarded += gain
@@ -260,7 +274,7 @@ def reading_book(book_id: int, request: Request, db: Session = Depends(get_db)) 
         request,
         "reading_book.html",
         book=book,
-        full_points=quiz_points(book),
+        full_points=quiz_points(book, reader),
         pass_pct=PASS_PCT,
         quiz=quiz,
         question_count=len(quiz.questions),
@@ -350,7 +364,7 @@ def reading_attempt(attempt_id: int, request: Request, db: Session = Depends(get
             rows=[(q, by_q.get(q.id)) for q in attempt.quiz.questions],
             flagged=flagged,
             flag_reasons=models.FLAG_REASONS,
-            full_points=quiz_points(attempt.quiz.book),
+            full_points=quiz_points(attempt.quiz.book, attempt.kid),
             pass_pct=PASS_PCT,
             fmt_seconds=fmt_seconds,
         )

@@ -33,6 +33,9 @@ class Kid(Base):
     goal_reward_id: Mapped[int | None] = mapped_column(
         ForeignKey("rewards.id", ondelete="SET NULL"), nullable=True, default=None
     )
+    # Reading quizzes only pay points for books at this AR level or higher
+    # (None = any level), e.g. 5.0 for a kid who reads at a 5th-8th grade level.
+    quiz_min_level: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
 
     goal_reward: Mapped["Reward | None"] = relationship(foreign_keys=[goal_reward_id])

@@ -91,6 +91,11 @@
                 <label for="kp-clear-{{ k.id }}"><input type="checkbox" name="clear_pin" id="kp-clear-{{ k.id }}" value="yes"> Remove PIN</label>
               </div>
               {% endif %}
+              <div class="form-row">
+                <label for="kp-level-{{ k.id }}">Quiz points from AR level <span class="muted">(blank = any book)</span></label>
+                <input type="number" name="quiz_min_level" id="kp-level-{{ k.id }}" min="0" max="15" step="0.1"
+                       value="{{ '%g'|format(k.quiz_min_level) if k.quiz_min_level is not none else '' }}" placeholder="Any level">
+              </div>
               <div class="row-actions">
                 <button type="submit" class="btn btn-primary">Save</button>
               </div>

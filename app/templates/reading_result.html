@@ -9,10 +9,12 @@
   <p class="muted">{{ book.title }} · ⏱️ {{ fmt_seconds(attempt.seconds) }}</p>
   {% if attempt.points_awarded %}
     <p class="quiz-points">⭐ +{{ attempt.points_awarded }} points!</p>
+  {% elif not full_points %}
+    <p class="muted small">{{ attempt.kid.name }} earns quiz points on books at level {{ "%g"|format(attempt.kid.quiz_min_level) }} and up.</p>
   {% elif attempt.passed %}
     <p class="muted small">No new points: you already earned the points for this score on this book.</p>
   {% endif %}
-  {% if attempt.percent < 100 %}
+  {% if attempt.percent < 100 and full_points %}
     <p class="small">100% earns all {{ full_points }} points · 80% or more earns 80% · {{ pass_pct }}% or more earns 60%.
       {% if not attempt.passed %}Reread the book and try again!{% endif %}</p>
   {% endif %}
