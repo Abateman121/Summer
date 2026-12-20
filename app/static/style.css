@@ -5,11 +5,11 @@
 
 :root {
   /* Choremeleon palette: chameleon green actions, purple brand, gold points */
-  --bg: #f5f2fd;
-  --bg-card: #ffffff;
-  --text: #1e1b2e;
-  --text-muted: #6b6485;
-  --border: #e7e1f6;
+  --bg: #e6e0f2;          /* page: soft lavender (v0.12.4: less glare) */
+  --bg-card: #f6f3fb;     /* cards: off-white instead of pure white */
+  --text: #2c2742;
+  --text-muted: #6f6889;
+  --border: #dfd8ee;
   --primary: #16a34a;
   --primary-dark: #15803d;
   --secondary: #7c3aed;
@@ -164,7 +164,7 @@ code {
   align-items: center;
   justify-content: space-between;
   padding: 10px var(--content-pad);
-  background: linear-gradient(180deg, #fffbeb 0%, #fffaf0 100%);
+  background: linear-gradient(180deg, #fffbeb 0%, #f7f2e6 100%);
   border-bottom: 1px solid var(--border);
   padding-top: calc(10px + env(safe-area-inset-top, 0));
   height: calc(var(--topbar-h) + env(safe-area-inset-top, 0));
@@ -214,7 +214,7 @@ code {
   z-index: 10;
   display: grid;
   grid-template-columns: repeat(5, 1fr);
-  background: white;
+  background: var(--bg-card);
   border-top: 1px solid var(--border);
   height: calc(var(--bottombar-h) + env(safe-area-inset-bottom, 0));
   padding-bottom: env(safe-area-inset-bottom, 0);
@@ -354,9 +354,9 @@ code {
   font-size: 1.1rem;
   color: var(--kid-color, var(--secondary));
 }
-.leader-row-1 { background: linear-gradient(135deg, #fef3c7 0%, #fffaf0 100%); }
-.leader-row-2 { background: linear-gradient(135deg, #f1f5f9 0%, #fffaf0 100%); }
-.leader-row-3 { background: linear-gradient(135deg, #fed7aa 0%, #fffaf0 100%); }
+.leader-row-1 { background: linear-gradient(135deg, #fef3c7 0%, #f7f2e6 100%); }
+.leader-row-2 { background: linear-gradient(135deg, #f1f5f9 0%, #f7f2e6 100%); }
+.leader-row-3 { background: linear-gradient(135deg, #fed7aa 0%, #f7f2e6 100%); }
 
 .kids-grid .grid {
   display: grid;
@@ -440,7 +440,7 @@ code {
   background: #f9fafb;
 }
 .badge-earned {
-  background: linear-gradient(135deg, #fef3c7 0%, #ffffff 100%);
+  background: linear-gradient(135deg, #fbeec4 0%, var(--bg-card) 100%);
   border-color: var(--primary);
 }
 .badge-locked { opacity: 0.5; filter: grayscale(60%); }
@@ -571,7 +571,7 @@ code {
   padding: 6px 8px;
   border: 2px solid var(--border);
   border-radius: var(--radius-sm);
-  background: white;
+  background: var(--bg-card);
   font-family: inherit;
   min-width: 140px;
 }
@@ -588,7 +588,7 @@ code {
   text-align: right;
   border: 2px solid var(--border);
   border-radius: var(--radius-sm);
-  background: white;
+  background: var(--bg-card);
   color: var(--text);
   font-family: inherit;
 }
@@ -653,7 +653,7 @@ code {
   padding: 14px;
   border: 2px solid var(--border);
   border-radius: var(--radius);
-  background: #fffbeb;
+  background: #f8f1dc;
 }
 .pin-input:focus { outline: 0; border-color: var(--primary); }
 
@@ -704,7 +704,7 @@ code {
   padding: 10px 12px;
   border: 2px solid var(--border);
   border-radius: var(--radius-sm);
-  background: white;
+  background: var(--bg-card);
   font-family: inherit;
   min-height: 44px;
 }
@@ -799,7 +799,7 @@ code {
   border-left: 4px solid var(--kid-color, var(--primary));
   border-radius: var(--radius-sm);
   margin-bottom: 8px;
-  background: white;
+  background: var(--bg-card);
 }
 .manage-inactive { opacity: 0.65; }
 .manage-edit summary {
@@ -813,7 +813,7 @@ code {
   min-height: 56px;
 }
 .manage-edit summary::-webkit-details-marker { display: none; }
-.manage-summary:hover { background: #fffbeb; }
+.manage-summary:hover { background: #f8f1dc; }
 .manage-avatar { font-size: 1.5rem; text-align: center; }
 .manage-name { font-weight: 600; }
 .manage-balance {
@@ -882,7 +882,7 @@ code {
   text-align: right;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: white;
+  background: var(--bg-card);
   color: var(--text);
   font-family: inherit;
   margin: 0;
@@ -945,7 +945,7 @@ code {
   grid-template-columns: repeat(auto-fill, minmax(48px, 1fr));
   gap: 6px;
   padding: 8px;
-  background: #fffbeb;
+  background: #f8f1dc;
   border: 2px solid var(--border);
   border-radius: var(--radius-sm);
 }
@@ -955,7 +955,7 @@ code {
   padding: 6px 0;
   border: 2px solid transparent;
   border-radius: var(--radius-sm);
-  background: white;
+  background: var(--bg-card);
   cursor: pointer;
   font-family: inherit;
   transition: transform 0.1s, background 0.1s;
