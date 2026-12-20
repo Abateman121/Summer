@@ -7,9 +7,10 @@ value does not retroactively change history.
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -286,3 +287,115 @@ class EmailLog(Base):
     # "sent", "skipped" (SMTP not configured) or "failed"
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     error: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# Reading quizzes (v0.7.0)
+# ---------------------------------------------------------------------------
+# Books come from the family's Calibre library; quizzes are imported with
+# `python -m app import-quizzes <folder>` (see app/reading.py). A re-import
+# with changed questions adds a new Quiz version instead of editing the old
+# one, so past attempts keep pointing at the questions the kid really saw.
+
+
+class Book(Base):
+    __tablename__ = "books"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    calibre_id: Mapped[int | None] = mapped_column(Integer, nullable=True, unique=True)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    authors: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    series: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    series_index: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ar_level: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ar_points: Mapped[float | None] = mapped_column(Float, nullable=True)
+    has_cover: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+
+    quizzes: Mapped[list["Quiz"]] = relationship(back_populates="book", cascade="all, delete-orphan")
+
+
+class Quiz(Base):
+    __tablename__ = "quizzes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id", ondelete="CASCADE"), nullable=False, index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    passing_pct: Mapped[int] = mapped_column(Integer, default=70, nullable=False)
+    # Kids only see the newest active version of a book's quiz.
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+
+    book: Mapped[Book] = relationship(back_populates="quizzes")
+    questions: Mapped[list["QuizQuestion"]] = relationship(
+        back_populates="quiz", cascade="all, delete-orphan", order_by="QuizQuestion.position"
+    )
+
+
+class QuizQuestion(Base):
+    __tablename__ = "quiz_questions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    quiz_id: Mapped[int] = mapped_column(ForeignKey("quizzes.id", ondelete="CASCADE"), nullable=False, index=True)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    options_json: Mapped[str] = mapped_column(Text, nullable=False)  # JSON list of strings
+    answer: Mapped[str] = mapped_column(Text, nullable=False)
+
+    quiz: Mapped[Quiz] = relationship(back_populates="questions")
+
+    @property
+    def options(self) -> list[str]:
+        return json.loads(self.options_json)
+
+
+class QuizAttempt(Base):
+    """One kid taking one quiz. Unfinished attempts resume where they left off.
+
+    Timing is measured on the server: `shown_at` is when the current
+    question (`current_question_id`) was first shown, so reloading the page
+    doesn't restart the clock.
+    """
+
+    __tablename__ = "quiz_attempts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kid_id: Mapped[int] = mapped_column(ForeignKey("kids.id", ondelete="CASCADE"), nullable=False, index=True)
+    quiz_id: Mapped[int] = mapped_column(ForeignKey("quizzes.id", ondelete="CASCADE"), nullable=False, index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    current_question_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    shown_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    correct: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    passed: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
+    # Sum of the per-question times (time spent on questions, not breaks).
+    seconds: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+
+    kid: Mapped[Kid] = relationship()
+    quiz: Mapped[Quiz] = relationship()
+    answers: Mapped[list["QuizAnswer"]] = relationship(
+        back_populates="attempt", cascade="all, delete-orphan", order_by="QuizAnswer.id"
+    )
+
+    @property
+    def percent(self) -> int:
+        return round(100 * self.correct / self.total) if self.total else 0
+
+
+class QuizAnswer(Base):
+    __tablename__ = "quiz_answers"
+    __table_args__ = (UniqueConstraint("attempt_id", "question_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    attempt_id: Mapped[int] = mapped_column(
+        ForeignKey("quiz_attempts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    question_id: Mapped[int] = mapped_column(ForeignKey("quiz_questions.id", ondelete="CASCADE"), nullable=False)
+    chosen: Mapped[str] = mapped_column(Text, nullable=False)
+    is_correct: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    answered_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+
+    attempt: Mapped[QuizAttempt] = relationship(back_populates="answers")
+    question: Mapped[QuizQuestion] = relationship()

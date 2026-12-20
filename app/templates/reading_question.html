@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Question {{ number }} — {{ book.title }} — Choremeleon{% endblock %}
+{% block content %}
+
+<section class="quiz-head">
+  <p class="muted small">{{ attempt.kid.avatar_emoji }} {{ attempt.kid.name }} · {{ book.title }}</p>
+  <div class="progress" aria-label="Question {{ number }} of {{ total }}">
+    <div class="progress-bar" style="width: {{ ((number - 1) * 100 / total)|round|int }}%"></div>
+  </div>
+  <p class="quiz-count">Question {{ number }} of {{ total }}</p>
+</section>
+
+<section class="card quiz-card">
+  <h1 class="quiz-prompt">{{ question.prompt }}</h1>
+  <form method="post" action="/reading/attempt/{{ attempt.id }}/answer" class="quiz-options" data-once>
+    <input type="hidden" name="question_id" value="{{ question.id }}">
+    {% for opt in question.options %}
+      <button type="submit" name="choice" value="{{ loop.index0 }}" class="quiz-option">
+        <span class="quiz-letter">{{ "ABCDEFGH"[loop.index0] }}</span>
+        <span>{{ opt }}</span>
+      </button>
+    {% endfor %}
+  </form>
+</section>
+
+<script>
+  // One tap only: a double tap would otherwise land on the next question.
+  document.querySelectorAll("form[data-once]").forEach(function (f) {
+    f.addEventListener("submit", function () {
+      setTimeout(function () {
+        f.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
+      }, 0);
+    });
+  });
+</script>
+{% endblock %}

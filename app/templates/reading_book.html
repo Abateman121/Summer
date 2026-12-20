@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}{{ book.title }} — Reading — Choremeleon{% endblock %}
+{% block content %}
+
+<a class="back-link" href="/reading">← All books</a>
+
+<section class="card book-hero">
+  <span class="book-cover book-cover-large">
+    {% if book.has_cover %}
+      <img src="/reading/cover/{{ book.id }}" alt="">
+    {% else %}
+      <span class="book-cover-blank">{{ book.title }}</span>
+    {% endif %}
+  </span>
+  <div>
+    <h1>{{ book.title }}</h1>
+    {% if book.authors %}<p class="muted">by {{ book.authors }}</p>{% endif %}
+    {% if book.series %}<p class="muted small">{{ book.series }}{% if book.series_index is not none %} #{{ book.series_index|int if book.series_index == book.series_index|int else book.series_index }}{% endif %}</p>{% endif %}
+    <p class="book-facts">
+      {% if book.ar_level is not none %}<span class="badge-tag">Level {{ '%.1f'|format(book.ar_level) }}</span>{% endif %}
+      <span class="badge-tag">{{ question_count }} questions</span>
+      <span class="badge-tag">Pass: {{ quiz.passing_pct }}%</span>
+    </p>
+  </div>
+</section>
+
+<section class="card">
+  {% if reader %}
+    <form method="post" action="/reading/book/{{ book.id }}/start">
+      <button type="submit" class="btn btn-primary btn-large quiz-start">
+        {{ reader.avatar_emoji }} Start the quiz, {{ reader.name }}!
+      </button>
+    </form>
+    <p class="muted small">Not {{ reader.name }}? <a href="/reading/switch?next=/reading/book/{{ book.id }}">Switch reader</a></p>
+
+    {% if attempts %}
+      <h2 class="section-title">Your tries</h2>
+      <ul class="status-list">
+        {% for a in attempts %}
+          <li>
+            {% if a.finished_at %}
+              <a href="/reading/attempt/{{ a.id }}">{{ '⭐' if a.passed else '📘' }} {{ a.correct }}/{{ a.total }} ({{ a.percent }}%)</a>
+              · {{ fmt_seconds(a.seconds) }} · {{ a.started_at|humantime }}
+            {% else %}
+              ⏳ Not finished ({{ a.answers|length }} of {{ a.total }} answered) · {{ a.started_at|humantime }}
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  {% else %}
+    {% set picked = request.query_params.get('kid') %}
+    <h2 class="section-title">Who's taking the quiz?</h2>
+    <form method="post" action="/reading/book/{{ book.id }}/start" class="reader-form">
+      <div class="reader-pick" role="radiogroup" aria-label="Pick your name">
+        {% for k in kids %}
+          <label class="reader-option" style="--kid-color: {{ k.color }}">
+            <input type="radio" name="kid_id" value="{{ k.id }}" required{% if picked == k.id|string %} checked{% endif %}>
+            <span class="reader-avatar">{{ k.avatar_emoji }}</span>
+            <span class="reader-name">{{ k.name }}</span>
+          </label>
+        {% endfor %}
+      </div>
+      <div class="form-row">
+        <label for="quiz-pin">Your PIN</label>
+        <input type="password" name="kid_pin" id="quiz-pin" class="pin-input" inputmode="numeric" pattern="[0-9]*"
+               autocomplete="off" placeholder="••••" required>
+      </div>
+      <button type="submit" class="btn btn-primary btn-large quiz-start">Start the quiz</button>
+    </form>
+  {% endif %}
+</section>
+
+{% endblock %}

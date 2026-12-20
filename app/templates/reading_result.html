@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Your score — {{ book.title }} — Choremeleon{% endblock %}
+{% block content %}
+
+<section class="card quiz-result {{ 'quiz-result-pass' if attempt.passed else 'quiz-result-try' }}">
+  <div class="quiz-result-emoji">{{ '🎉' if attempt.passed else '📖' }}</div>
+  <h1>{% if attempt.passed %}You passed, {{ attempt.kid.name }}!{% else %}Nice try, {{ attempt.kid.name }}!{% endif %}</h1>
+  <p class="quiz-score">{{ attempt.correct }} / {{ attempt.total }} <span>({{ attempt.percent }}%)</span></p>
+  <p class="muted">{{ book.title }} · ⏱️ {{ fmt_seconds(attempt.seconds) }}</p>
+  {% if not attempt.passed %}
+    <p>You need {{ attempt.quiz.passing_pct }}% to pass. Reread the book and try again!</p>
+  {% endif %}
+  <p class="row-actions">
+    <a class="btn btn-primary" href="/reading">📚 Pick another book</a>
+    {% if not attempt.passed %}
+      <a class="btn btn-ghost" href="/reading/book/{{ book.id }}">Try again</a>
+    {% endif %}
+  </p>
+</section>
+
+<section class="card">
+  <h2 class="section-title">Your answers</h2>
+  <ol class="quiz-review">
+    {% for q, a in rows %}
+      <li class="{{ 'right' if a and a.is_correct else 'wrong' }}">
+        <span class="quiz-mark">{{ '✅' if a and a.is_correct else '❌' }}</span>
+        <span class="quiz-review-q">{{ q.prompt }}
+          {% if a %}<span class="muted small">You said: {{ a.chosen }} · {{ fmt_seconds(a.seconds) }}</span>{% endif %}
+        </span>
+      </li>
+    {% endfor %}
+  </ol>
+</section>
+
+{% endblock %}

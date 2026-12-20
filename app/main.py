@@ -42,7 +42,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.background import BackgroundTask
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import achievements, admin, models, notify
+from app import achievements, admin, models, notify, reading
 from app.auth import (
     SESSION_KEY,
     api_key_from_request,
@@ -153,6 +153,7 @@ app.add_middleware(
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.include_router(admin.router)
+app.include_router(reading.router)
 
 
 def _utcnow() -> datetime:
@@ -2264,3 +2265,8 @@ def pwa_manifest() -> JSONResponse:
             ],
         }
     )
+
+
+# Reading-quiz parent pages (app/reading.py) sit behind the same gate as
+# every other parent route.
+app.include_router(reading.parent_router, dependencies=[Depends(_require_parent_or_redirect)])

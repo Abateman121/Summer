@@ -3,6 +3,7 @@
 Run inside the container, e.g.:
     docker exec -it choremeleon python -m app create-admin
     docker exec -it choremeleon python -m app reset-admin-password
+    docker exec choremeleon python -m app import-quizzes /app/data/quiz-import
 
 `reset-admin-password` is the break-glass path when no admin can sign in
 and email isn't working: there is no higher authority to email.
@@ -39,11 +40,26 @@ def main(argv: list[str] | None = None) -> int:
     reset = sub.add_parser("reset-admin-password", help="set a new password for an admin")
     reset.add_argument("--email")
     sub.add_parser("list-admins", help="list admin accounts")
+    imp = sub.add_parser("import-quizzes", help="import reading quizzes (<id>.json + <id>.jpg cover) from a folder")
+    imp.add_argument("folder")
     args = parser.parse_args(argv)
 
     init_db()
     db = SessionLocal()
     try:
+        if args.command == "import-quizzes":
+            from pathlib import Path
+
+            from app.reading import import_folder
+
+            folder = Path(args.folder)
+            if not folder.is_dir():
+                print(f"No such folder: {folder}", file=sys.stderr)
+                return 1
+            counts = import_folder(db, folder)
+            print(", ".join(f"{n} {what}" for what, n in sorted(counts.items())) or "No .json files found.")
+            return 1 if counts.get("failed") else 0
+
         if args.command == "list-admins":
             for a in db.query(models.AdminUser).order_by(models.AdminUser.email):
                 print(f"{a.email}  {'active' if a.is_active else 'inactive'}")

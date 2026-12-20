@@ -42,6 +42,18 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
   lazily from existing data, no separate table.
 - **Day streak** — consecutive days with at least one chore completed.
 
+### Reading quizzes
+- **Reading tab** — a cover grid of every book with a quiz: search, AR
+  level chips and a "by series" view (series number order).
+- Kids tap their avatar and enter **their PIN** (always required for
+  quizzes), then answer one question per screen. Unfinished quizzes resume.
+- Score, pass/fail and **time per quiz and per question** (measured on
+  the server) are recorded; kids see which answers were right, parents
+  see everything on **Parent → Reading**.
+- Quizzes are imported from a folder of `<calibre_id>.json` + `<calibre_id>.jpg`
+  (cover): `docker exec choremeleon python -m app import-quizzes /app/data/quiz-import`.
+  Changed questions become a new quiz version; old attempts keep theirs.
+
 ### Admin / parent
 - **Parent PIN** gates all admin pages.
 - **Undo for chores and rewards** — works for both pending and approved
@@ -225,6 +237,7 @@ Choremeleon/
 ├── app/
 │   ├── main.py            # FastAPI app + family/parent routes, exports
 │   ├── admin.py           # platform admin routes (setup, login, settings)
+│   ├── reading.py         # reading quizzes: bookshelf, quiz, parent report, import
 │   ├── notify.py          # settings store, SMTP email, Pushover, digest
 │   ├── web.py             # shared templates, render/redirect helpers
 │   ├── database.py        # engine, session, init + light migrations
@@ -232,7 +245,7 @@ Choremeleon/
 │   ├── auth.py            # PINs, password hashing, lockouts, API keys
 │   ├── achievements.py    # streak, balance, badge math (pure functions)
 │   ├── seed.py            # first-start example data
-│   ├── __main__.py        # CLI: create-admin, reset-admin-password
+│   ├── __main__.py        # CLI: create-admin, reset-admin-password, import-quizzes
 │   ├── static/            # CSS, JS, icons
 │   └── templates/         # Jinja2 pages
 ├── tests/                 # pytest (run: pip install -r requirements-dev.txt && pytest)

@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Reading — Choremeleon{% endblock %}
+{% block content %}
+
+<header class="page-header">
+  <h1>📚 Reading</h1>
+  <p class="muted">Pick the book you read and take its quiz.</p>
+</header>
+
+{% if reader %}
+<div class="reader-bar" style="--kid-color: {{ reader.color }}">
+  <span class="reader-avatar">{{ reader.avatar_emoji }}</span>
+  <span>Reading as <strong>{{ reader.name }}</strong></span>
+  <a class="reader-switch" href="/reading/switch">Not you?</a>
+</div>
+{% endif %}
+
+{% if books %}
+<section class="shelf-tools" aria-label="Find a book">
+  <input type="search" class="shelf-search" id="shelf-search" placeholder="🔎 Search title, author or series" autocomplete="off">
+  <div class="shelf-chips" role="group" aria-label="AR level">
+    <button type="button" class="chip selected" data-level="">All levels</button>
+    {% for band in bands %}
+      <button type="button" class="chip" data-level="{{ band }}">Level {{ band }}</button>
+    {% endfor %}
+  </div>
+  <div class="shelf-view" role="group" aria-label="View">
+    <button type="button" class="chip selected" data-view="covers">🖼️ All books</button>
+    <button type="button" class="chip" data-view="series">📖 By series</button>
+  </div>
+</section>
+
+<p class="muted small" id="shelf-count"></p>
+<div id="shelf" class="shelf">
+  {% for b in books %}
+    {% set best_attempt = best.get(b.id) %}
+    <a class="book" href="/reading/book/{{ b.id }}"
+       data-search="{{ (b.title ~ ' ' ~ b.authors ~ ' ' ~ b.series)|lower }}"
+       data-level="{{ level_band(b.ar_level) }}"
+       data-series="{{ b.series }}"
+       data-sidx="{{ b.series_index if b.series_index is not none else '' }}">
+      <span class="book-cover">
+        {% if b.has_cover %}
+          <img src="/reading/cover/{{ b.id }}" alt="" loading="lazy">
+        {% else %}
+          <span class="book-cover-blank">{{ b.title }}</span>
+        {% endif %}
+        {% if best_attempt %}
+          <span class="book-badge {{ 'book-badge-pass' if best_attempt.passed else 'book-badge-try' }}">
+            {{ '⭐ ' ~ best_attempt.percent ~ '%' if best_attempt.passed else best_attempt.percent ~ '%' }}
+          </span>
+        {% endif %}
+      </span>
+      <span class="book-title">{{ b.title }}</span>
+      <span class="book-meta">{% if b.ar_level is not none %}Level {{ '%.1f'|format(b.ar_level) }}{% endif %}{% if b.series and b.series_index is not none %} · #{{ b.series_index|int if b.series_index == b.series_index|int else b.series_index }}{% endif %}</span>
+    </a>
+  {% endfor %}
+</div>
+<div id="shelf-series" class="shelf-series" hidden></div>
+<p class="empty-state" id="shelf-none" hidden>No books match. Try a different search.</p>
+{% else %}
+<section class="empty-state">
+  <img class="empty-mascot" src="/static/icons/icon-192.png" alt="" width="120" height="120">
+  <h2>No quizzes yet</h2>
+  <p>A parent needs to add some reading quizzes.</p>
+</section>
+{% endif %}
+
+<script src="/static/reading.js" defer></script>
+{% endblock %}

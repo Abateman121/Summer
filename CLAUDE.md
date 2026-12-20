@@ -22,6 +22,7 @@ working directory started empty on 2026-06-01.
 app/
   main.py          # family routes: kids, parent PIN area, stats API, exports
   admin.py         # platform admin routes (APIRouter): setup, login, settings
+  reading.py       # reading quizzes (APIRouters): bookshelf, quiz, parent report, import
   notify.py        # global_settings store, send_email (SMTP), Pushover, digest
   web.py           # shared Jinja2 env, render()/redirect(), APP_VERSION
   database.py      # engine, SessionLocal, get_db, init_db, light migrations

@@ -38,6 +38,7 @@
       </button>
       <a href="/chores">Chores</a>
       <a href="/rewards">Rewards</a>
+      <a href="/reading">Reading</a>
       {% if is_parent %}
         <a href="/parent" class="nav-admin">Parent</a>
         <a href="/logout" class="nav-logout">Log out</a>
@@ -68,6 +69,9 @@
     </a>
     <a href="/rewards">
       <span class="bb-icon">🎁</span><span>Rewards</span>
+    </a>
+    <a href="/reading">
+      <span class="bb-icon">📚</span><span>Reading</span>
     </a>
     <a href="{% if is_parent %}/parent{% else %}/login{% endif %}">
       <span class="bb-icon">👪</span><span>Parent</span>

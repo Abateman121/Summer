@@ -250,3 +250,88 @@ def test_read_only_and_bad_keys_cannot_write(client):
     # Without any credential a browser is still sent to the login page
     r = api.get("/parent", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/login"
+
+
+def _reading_quiz(calibre_id=901, answers=("Blue", "Two")):
+    return {
+        "calibre_id": calibre_id, "title": "The Test Book", "authors": "A. Writer",
+        "series": "Tests", "series_index": 2, "ar_level": 2.4, "ar_points": 0.5, "passing_pct": 50,
+        "questions": [
+            {"prompt": "What color is the door?", "options": ["Red", "Blue", "Green", "Gold"], "answer": answers[0]},
+            {"prompt": "How many cats?", "options": ["One", "Two", "Three", "Four"], "answer": answers[1]},
+        ],
+    }
+
+
+def test_reading_import_versions(client, tmp_path):
+    from app.reading import import_folder, import_quiz
+
+    with _db() as db:
+        assert import_quiz(db, _reading_quiz()) == "added"
+        assert import_quiz(db, _reading_quiz()) == "unchanged"
+        bad = _reading_quiz(902)
+        bad["questions"][0]["answer"] = "Purple"
+        with pytest.raises(ValueError):
+            import_quiz(db, bad)
+        db.rollback()
+        (tmp_path / "903.json").write_text(__import__("json").dumps(_reading_quiz(903)))
+        (tmp_path / "903.jpg").write_bytes(b"\xff\xd8 fake jpeg")
+        assert import_folder(db, tmp_path) == {"added": 1}
+        book = db.execute(select(models.Book).where(models.Book.calibre_id == 903)).scalar_one()
+        assert book.has_cover
+    assert client.get(f"/reading/cover/{book.id}").content == b"\xff\xd8 fake jpeg"
+
+
+def test_reading_quiz_flow_records_score_and_times(client):
+    reader = TestClient(app)
+    with _db() as db:
+        book = db.execute(select(models.Book).where(models.Book.calibre_id == 901)).scalar_one()
+        kid = db.execute(select(models.Kid).where(models.Kid.name == "Pat")).scalar_one()
+    page = reader.get("/reading").text
+    assert "The Test Book" in page and "Level 2.x" in page
+    # The PIN is required, even though KID_PIN_REQUIRED is off
+    r = reader.post(f"/reading/book/{book.id}/start", data={"kid_id": kid.id, "kid_pin": "0000"}, follow_redirects=False)
+    assert "Wrong+PIN" in r.headers["location"]
+    r = reader.post(f"/reading/book/{book.id}/start", data={"kid_id": kid.id, "kid_pin": "9876"}, follow_redirects=False)
+    attempt_url = r.headers["location"]
+    assert attempt_url.startswith("/reading/attempt/")
+    # Somebody else's browser can't see or answer it
+    assert TestClient(app).get(attempt_url, follow_redirects=False).status_code == 303
+    q1 = reader.get(attempt_url).text
+    assert "Question 1 of 2" in q1 and "What color is the door?" in q1
+    with _db() as db:
+        attempt = db.get(models.QuizAttempt, int(attempt_url.rsplit("/", 1)[1]))
+        questions = attempt.quiz.questions
+    reader.post(attempt_url + "/answer", data={"question_id": questions[0].id, "choice": 1})  # Blue: right
+    # A repeat of the same answer (double tap / back button) doesn't count twice
+    reader.post(attempt_url + "/answer", data={"question_id": questions[0].id, "choice": 0})
+    assert "Question 2 of 2" in reader.get(attempt_url).text
+    reader.post(attempt_url + "/answer", data={"question_id": questions[1].id, "choice": 0})  # One: wrong
+    result = reader.get(attempt_url).text
+    assert "You passed" in result and "1 / 2" in result
+    assert "Two" not in result  # the right answer isn't revealed to kids
+    with _db() as db:
+        attempt = db.get(models.QuizAttempt, attempt.id)
+        assert attempt.correct == 1 and attempt.total == 2 and attempt.passed
+        assert [a.is_correct for a in attempt.answers] == [True, False]
+        assert all(a.seconds >= 0 for a in attempt.answers)
+        assert attempt.seconds == round(sum(a.seconds for a in attempt.answers), 1)
+    # The shelf now shows the reader's score on the cover
+    assert "⭐ 50%" in reader.get("/reading").text
+    # Parents see the attempt with the correct answers
+    page = client.get("/parent/reading").text
+    assert "The Test Book" in page and "Pat" in page
+    detail = client.get(f"/parent/reading/attempt/{attempt.id}").text
+    assert "Two" in detail and "One" in detail
+    assert TestClient(app).get("/parent/reading", follow_redirects=False).headers["location"] == "/login"
+
+
+def test_reading_new_version_keeps_old_attempts(client):
+    from app.reading import import_quiz
+
+    with _db() as db:
+        assert import_quiz(db, _reading_quiz(answers=("Red", "Two"))) == "new version"
+        book = db.execute(select(models.Book).where(models.Book.calibre_id == 901)).scalar_one()
+        versions = sorted(q.version for q in book.quizzes)
+        assert versions == [1, 2]
+        assert db.execute(select(models.QuizAttempt).join(models.Quiz).where(models.Quiz.version == 1)).scalars().first()

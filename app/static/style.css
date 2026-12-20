@@ -1289,3 +1289,113 @@ h1 { color: var(--text); }
   color: rgba(255, 255, 255, 0.8);
   border-color: rgba(255, 255, 255, 0.2);
 }
+
+/* ==========================================================================
+   Reading quizzes (v0.7.0)
+   ========================================================================== */
+
+.reader-bar {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--bg-card); border: 2px solid var(--kid-color);
+  border-radius: var(--radius); padding: 8px 14px; margin-bottom: 14px;
+}
+.reader-avatar { font-size: 1.6rem; line-height: 1; }
+.reader-switch { margin-left: auto; font-size: 0.9rem; }
+
+.shelf-tools { display: grid; gap: 10px; margin-bottom: 8px; }
+.shelf-search {
+  width: 100%; font-size: 1.1rem; padding: 12px 14px; border-radius: var(--radius);
+  border: 2px solid var(--border); background: var(--bg-card); color: var(--text);
+}
+.shelf-search:focus { outline: none; border-color: var(--brand); }
+.shelf-chips, .shelf-view { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  font: inherit; font-size: 0.95rem; padding: 8px 14px; min-height: 40px; cursor: pointer;
+  border-radius: 999px; border: 2px solid var(--border); background: var(--bg-card); color: var(--text);
+}
+.chip.selected { background: var(--brand); border-color: var(--brand); color: #fff; }
+
+.shelf {
+  display: grid; gap: 16px 12px; margin-bottom: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+}
+.book { display: flex; flex-direction: column; gap: 4px; color: var(--text); text-decoration: none; min-width: 0; }
+.book[hidden] { display: none; }
+.book:hover { text-decoration: none; }
+.book:hover .book-cover, .book:focus-visible .book-cover { transform: translateY(-3px); box-shadow: var(--shadow-lg); }
+.book-cover {
+  position: relative; display: block; aspect-ratio: 2 / 3; overflow: hidden;
+  border-radius: var(--radius-sm); background: var(--border); box-shadow: var(--shadow);
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+.book-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.book-cover-blank {
+  display: flex; align-items: center; justify-content: center; height: 100%; padding: 10px;
+  text-align: center; font-weight: 700; color: #fff;
+  background: linear-gradient(160deg, var(--brand) 0%, var(--brand-deep) 100%);
+}
+.book-badge {
+  position: absolute; top: 6px; right: 6px; padding: 2px 8px; border-radius: 999px;
+  font-size: 0.8rem; font-weight: 700; box-shadow: var(--shadow);
+}
+.book-badge-pass { background: var(--gold); color: #1e1b2e; }
+.book-badge-try { background: var(--bg-card); color: var(--text); }
+.book-title {
+  font-weight: 700; font-size: 0.92rem; line-height: 1.2;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.book-meta { font-size: 0.8rem; color: var(--text-muted); }
+.series-group .section-title { margin-top: 8px; }
+
+.book-hero { display: flex; gap: 16px; align-items: flex-start; }
+.book-hero h1 { font-size: 1.4rem; margin: 0 0 4px; }
+.book-cover-large { width: 120px; flex: none; }
+.book-facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+.reader-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.reader-option {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer;
+  padding: 12px 6px; border-radius: var(--radius); border: 3px solid var(--border); background: var(--bg-card);
+}
+.reader-option input { position: absolute; opacity: 0; pointer-events: none; }
+.reader-option .reader-avatar { font-size: 2.4rem; }
+.reader-name { font-weight: 700; }
+.reader-option:has(input:checked) { border-color: var(--kid-color); box-shadow: 0 0 0 3px color-mix(in srgb, var(--kid-color) 30%, transparent); }
+.reader-option:has(input:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
+.quiz-start { width: 100%; }
+
+.quiz-head { margin-bottom: 10px; }
+.quiz-count { font-weight: 700; margin: 6px 0 0; }
+.quiz-prompt { font-size: 1.35rem; line-height: 1.35; margin: 0 0 16px; }
+.quiz-options { display: grid; gap: 10px; }
+.quiz-option {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  font: inherit; font-size: 1.1rem; padding: 14px; min-height: 60px; cursor: pointer;
+  border-radius: var(--radius); border: 2px solid var(--border); background: var(--bg-card); color: var(--text);
+}
+.quiz-option:hover, .quiz-option:focus-visible { border-color: var(--brand); }
+.quiz-option:active { transform: scale(0.99); }
+.quiz-option:disabled { opacity: 0.6; }
+.quiz-letter {
+  flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+  font-weight: 800; color: #fff; background: var(--brand);
+}
+
+.quiz-result { text-align: center; }
+.quiz-result-pass { border-top: 6px solid var(--gold); }
+.quiz-result-try { border-top: 6px solid var(--brand); }
+.quiz-result-emoji { font-size: 3.5rem; }
+.quiz-score { font-size: 2.2rem; font-weight: 800; margin: 4px 0; }
+.quiz-score span { font-size: 1.2rem; color: var(--text-muted); }
+.quiz-result .row-actions { justify-content: center; flex-wrap: wrap; }
+.quiz-review { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.quiz-review li { display: flex; gap: 10px; align-items: flex-start; }
+.quiz-review-q { display: flex; flex-direction: column; gap: 2px; }
+
+.table-scroll { overflow-x: auto; }
+
+@media (max-width: 480px) {
+  .shelf { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 8px; }
+  .book-cover-large { width: 96px; }
+  .quiz-prompt { font-size: 1.2rem; }
+}
