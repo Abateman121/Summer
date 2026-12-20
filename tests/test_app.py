@@ -155,6 +155,12 @@ def test_home_leaderboard_toggles_to_all_time(client):
     # The old 5000-point chore puts this kid first all time.
     first_row = all_time.split("leader-row-1")[1].split("</li>")[0]
     assert kid_name in first_row and "pts all time" in first_row
+    # The Homepage iframe swaps too and keeps its theme/refresh.
+    embed = client.get("/embed/kids?theme=dark&refresh=30").text
+    assert "/embed/kids?board=all&amp;theme=dark&amp;refresh=30" in embed and "This week +" in embed
+    embed_all = client.get("/embed/kids?board=all&theme=dark&refresh=30").text
+    assert 'href="/embed/kids?theme=dark&amp;refresh=30"' in embed_all
+    assert "All time <strong>5" in embed_all and "This week +" not in embed_all
 
 
 def test_db_export_strips_admin_data(client):

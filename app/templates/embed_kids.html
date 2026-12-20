@@ -1,6 +1,7 @@
 <!doctype html>
 {# Bare kid cards for embedding in a dashboard iframe (e.g. Homepage).
-   Same data as the public home page. ?theme=dark|light, ?refresh=<seconds>. #}
+   Same data as the public home page. ?theme=dark|light, ?refresh=<seconds>,
+   ?board=all for all-time ranking (the toggle link keeps theme/refresh). #}
 <html lang="en" class="embed-root"{% if theme == "dark" %} data-theme="dark"{% endif %}>
 <head>
   <meta charset="utf-8">
@@ -11,6 +12,11 @@
 </head>
 <body class="embed">
   <section class="kids-grid">
+    {% if cards_all_time %}
+      <a class="embed-toggle" href="/embed/kids?theme={{ theme }}&amp;refresh={{ refresh }}" title="Show this week">🏆 All time <span class="toggle-hint">⇄ this week</span></a>
+    {% else %}
+      <a class="embed-toggle" href="/embed/kids?board=all&amp;theme={{ theme }}&amp;refresh={{ refresh }}" title="Show all time">🏆 This week <span class="toggle-hint">⇄ all time</span></a>
+    {% endif %}
     {% set link_target = "_blank" %}
     {% include "_kid_cards.html" %}
   </section>

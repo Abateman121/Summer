@@ -1,5 +1,6 @@
 {# Kid cards grid, shared by the home page and /embed/kids.
-   Expects: leaderboard (rows from main._leaderboard); optional link_target.
+   Expects: leaderboard (rows from main._leaderboard, or from
+   main._all_time_leaderboard with cards_all_time); optional link_target.
    The week line shows the same numbers the ranking uses: score = earned
    this week + deductions this week (redeeming never costs rank). #}
 <div class="grid">
@@ -12,9 +13,13 @@
       <div class="kid-name">{{ entry.kid.name }}</div>
       <div class="kid-balance">{{ entry.balance }} <span class="pts">pts</span></div>
       <div class="kid-weekly">
-        This week +{{ entry.weekly_earned }}{% if entry.weekly_deducted %} &middot; {{ entry.weekly_deducted }} deducted{% endif %}
-        = <strong>{{ '%+d' % entry.weekly }}</strong>
-        {% if entry.weekly_spent %}&middot; {{ entry.weekly_spent }} redeemed{% endif %}
+        {% if cards_all_time %}
+          All time <strong>{{ entry.points }}</strong> earned
+        {% else %}
+          This week +{{ entry.weekly_earned }}{% if entry.weekly_deducted %} &middot; {{ entry.weekly_deducted }} deducted{% endif %}
+          = <strong>{{ '%+d' % entry.weekly }}</strong>
+          {% if entry.weekly_spent %}&middot; {{ entry.weekly_spent }} redeemed{% endif %}
+        {% endif %}
       </div>
       {% if entry.goal %}
         <div class="goal-mini" title="Saving for {{ entry.goal.reward.name }}">

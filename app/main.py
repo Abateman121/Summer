@@ -341,11 +341,21 @@ def _all_time_leaderboard(db: Session) -> list[dict]:
     ever earned + all deductions. Same rule as the weekly board without
     the week window, so spending points never lowers a kid's rank."""
     C, D = models.ChoreCompletion, models.Deduction
-    kids = db.execute(select(models.Kid).order_by(models.Kid.name)).scalars().all()
+    kids = db.execute(
+        select(models.Kid).options(selectinload(models.Kid.goal_reward)).order_by(models.Kid.name)
+    ).scalars().all()
+    balances = _kid_balances(db)
     earned = _sum_by_kid(db, C.points_earned, C.kid_id, C.status == models.STATUS_APPROVED)
     deducted = _sum_by_kid(db, D.points, D.kid_id)
     return [
-        {"kid": kid, "points": points, "rank": rank, "medal": medal}
+        {
+            "kid": kid,
+            "points": points,
+            "balance": balances.get(kid.id, 0),
+            "goal": _goal_progress(kid, balances.get(kid.id, 0)),
+            "rank": rank,
+            "medal": medal,
+        }
         for kid, points, rank, medal in _rank_kids(kids, lambda k: earned.get(k, 0) + deducted.get(k, 0))
     ]
 
@@ -466,17 +476,22 @@ def home(request: Request, db: Session = Depends(get_db), board: str = "week") -
 
 
 @app.get("/embed/kids", response_class=HTMLResponse)
-def embed_kids(request: Request, db: Session = Depends(get_db), theme: str = "light", refresh: int = 60) -> HTMLResponse:
+def embed_kids(
+    request: Request, db: Session = Depends(get_db), theme: str = "light", refresh: int = 60, board: str = "week"
+) -> HTMLResponse:
     """Bare kid cards for a dashboard iframe (e.g. Homepage).
 
     Same public data as the home page, so no key is needed.
     `?theme=dark` matches dark dashboards; `?refresh=` is the reload
-    interval in seconds (clamped to 15 s - 1 h).
+    interval in seconds (clamped to 15 s - 1 h); `?board=all` ranks the
+    cards by all-time score (a link in the frame swaps back and forth).
     """
+    all_time = board == "all"
     return _render(
         request,
         "embed_kids.html",
-        leaderboard=_leaderboard(db),
+        leaderboard=_all_time_leaderboard(db) if all_time else _leaderboard(db),
+        cards_all_time=all_time,
         theme="dark" if theme == "dark" else "light",
         refresh=min(max(refresh, 15), 3600),
     )

@@ -1047,6 +1047,15 @@ body.embed,
 .embed .kid-avatar { font-size: 1.6rem; }
 .embed .kid-balance { font-size: 1.4rem; }
 :root[data-theme="dark"] .embed .kid-card { background: rgba(255, 255, 255, 0.05); box-shadow: none; }
+.embed-toggle {
+  display: inline-block;
+  margin: 0 0 6px 2px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text);
+  text-decoration: none;
+}
+.embed-toggle:hover .toggle-hint { text-decoration: underline; }
 
 /* --------------------------------------------------------------------------
    v0.3.0: this-week stats, savings goals, daily chores, admin pages
