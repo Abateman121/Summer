@@ -304,6 +304,7 @@ def reading_book(book_id: int, request: Request, db: Session = Depends(get_db)) 
         "reading_book.html",
         book=book,
         full_points=quiz_points(book, reader),
+        kid_points={k.id: quiz_points(book, k) for k in kids},
         limit=quiz_limit_status(db, reader) if reader else None,
         pass_pct=PASS_PCT,
         quiz=quiz,

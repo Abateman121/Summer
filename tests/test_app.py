@@ -503,3 +503,12 @@ def test_reading_multiplier_limits_and_banner(client):
     assert "Hot chore: mow the lawn" in TestClient(app).get("/").text
     client.post("/parent/banner", data={"banner": "x", "clear": "1"})
     assert "home-banner" not in TestClient(app).get("/").text
+
+
+def test_book_page_shows_points_per_picked_reader(client):
+    with _db() as db:
+        book_id = db.execute(select(models.Book.id).where(models.Book.title == "Points Book")).scalar_one()
+    page = TestClient(app).get(f"/reading/book/{book_id}").text  # no reader yet: one badge per kid in data-points
+    assert 'id="points-badge"' in page
+    assert "Up to 5 points for Limit" in page  # the 0.5x kid
+    assert "Up to 10 points for Sam" in page  # a 1x kid

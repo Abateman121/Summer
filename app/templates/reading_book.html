@@ -19,7 +19,7 @@
     <p class="book-facts">
       {% if book.ar_level is not none %}<span class="badge-tag">Level {{ '%.1f'|format(book.ar_level) }}</span>{% endif %}
       <span class="badge-tag">{{ question_count }} questions</span>
-      {% if full_points %}<span class="badge-tag">⭐ Up to {{ full_points }} points</span>{% else %}<span class="badge-tag">No points for {{ reader.name }} (level {{ "%g"|format(reader.quiz_min_level) }}+ only)</span>{% endif %}
+      <span class="badge-tag" id="points-badge">{% if full_points %}⭐ Up to {{ full_points }} points{% if reader %} for {{ reader.name }}{% endif %}{% else %}No points for {{ reader.name }} (level {{ "%g"|format(reader.quiz_min_level) }}+ only){% endif %}</span>
     </p>
   </div>
 </section>
@@ -60,7 +60,9 @@
     <form method="post" action="/reading/book/{{ book.id }}/start" class="reader-form">
       <div class="reader-pick" role="radiogroup" aria-label="Pick your name">
         {% for k in kids %}
-          <label class="reader-option" style="--kid-color: {{ k.color }}">
+          {% set kp = kid_points[k.id] %}
+          <label class="reader-option" style="--kid-color: {{ k.color }}"
+                 data-points="{{ ('⭐ Up to ' ~ kp ~ ' points for ' ~ k.name) if kp else ('No points for ' ~ k.name ~ ' (level ' ~ '%g'|format(k.quiz_min_level) ~ '+ only)') }}">
             <input type="radio" name="kid_id" value="{{ k.id }}" required{% if picked == k.id|string %} checked{% endif %}>
             <span class="reader-avatar">{{ k.avatar_emoji }}</span>
             <span class="reader-name">{{ k.name }}</span>
@@ -77,4 +79,19 @@
   {% endif %}
 </section>
 
+<script>
+  // Show the points for the kid being picked (their multiplier and level).
+  (function () {
+    var badge = document.getElementById("points-badge");
+    var options = document.querySelectorAll(".reader-option[data-points]");
+    if (!badge || !options.length) return;
+    function update() {
+      options.forEach(function (o) {
+        if (o.querySelector("input").checked) badge.textContent = o.dataset.points;
+      });
+    }
+    options.forEach(function (o) { o.querySelector("input").addEventListener("change", update); });
+    update();
+  })();
+</script>
 {% endblock %}
