@@ -1399,3 +1399,19 @@ h1 { color: var(--text); }
   .book-cover-large { width: 96px; }
   .quiz-prompt { font-size: 1.2rem; }
 }
+
+/* Reading quiz points, right answers and flags (v0.8.0) */
+.quiz-points { font-size: 1.4rem; font-weight: 800; color: var(--reward-dark); margin: 6px 0; }
+.quiz-right-answer { font-weight: 700; color: var(--success-dark); }
+:root[data-theme="dark"] .quiz-right-answer { color: var(--success); }
+.quiz-flagged { font-size: 0.85rem; color: var(--text-muted); }
+.quiz-flag summary { cursor: pointer; font-size: 0.85rem; color: var(--text-muted); }
+.quiz-flag form { display: grid; gap: 6px; margin-top: 6px; }
+.quiz-flag input[type="text"] {
+  font: inherit; padding: 8px 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border); background: var(--bg-card); color: var(--text);
+}
+.quiz-flag-reason { display: flex; gap: 8px; align-items: center; font-size: 0.95rem; }
+.form-row.fix-option { display: flex; flex-direction: row; gap: 10px; align-items: center; }
+.fix-option label { flex: none; display: flex; gap: 4px; align-items: center; font-weight: 600; }
+.form-row.fix-option input[type="text"] { flex: 1; min-width: 0; width: auto; }

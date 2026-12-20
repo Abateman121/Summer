@@ -48,8 +48,17 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
 - Kids tap their avatar and enter **their PIN** (always required for
   quizzes), then answer one question per screen. Unfinished quizzes resume.
 - Score, pass/fail and **time per quiz and per question** (measured on
-  the server) are recorded; kids see which answers were right, parents
-  see everything on **Parent → Reading**.
+  the server) are recorded; kids see their answers and the right answer
+  for each one they missed; parents see everything on **Parent → Reading**.
+- **Points:** a quiz is worth the book's AR points × 10 (at least 5).
+  100% pays all of it, 80–99% pays 80%, 60–79% pays 60%, below 60% nothing
+  (60% is the pass mark). Each book pays once per kid; a better retake pays
+  the difference. Points land in the balance right away, as approved
+  entries of a hidden system chore "Reading quiz".
+- Kids can **flag a question** as wrong on the results screen. The parent
+  gets a Pushover alert and can approve the question or fix it; a fix
+  re-marks every attempt (by option position) and pays any extra points,
+  never taking points back.
 - Quizzes are imported from a folder of `<calibre_id>.json` + `<calibre_id>.jpg`
   (cover): `docker exec choremeleon python -m app import-quizzes /app/data/quiz-import`.
   Changed questions become a new quiz version; old attempts keep theirs.

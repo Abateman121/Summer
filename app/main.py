@@ -1602,6 +1602,7 @@ def parent_chores(request: Request, db: Session = Depends(get_db)) -> HTMLRespon
         db.execute(
             select(models.Chore)
             .options(selectinload(models.Chore.category))
+            .where(models.Chore.is_system.is_(False))  # e.g. the app's "Reading quiz" chore
             .order_by(models.Chore.name)
         )
         .scalars()
@@ -1651,7 +1652,7 @@ def parent_chores_edit(
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
     chore = db.get(models.Chore, chore_id)
-    if not chore:
+    if not chore or chore.is_system:
         return _redirect("/parent/chores", error="Chore not found.")
     chore.name = name.strip() or chore.name
     chore.points = max(1, points)

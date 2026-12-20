@@ -89,6 +89,9 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     # API key scopes (v0.3.1): existing keys stay read-only
     ("api_keys", "scope", "VARCHAR(16) NOT NULL DEFAULT 'read'"),
     ("api_keys", "created_by_admin_id", "INTEGER REFERENCES admin_users(id) ON DELETE SET NULL"),
+    # reading quiz points (v0.8.0)
+    ("chores", "is_system", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("quiz_attempts", "points_awarded", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 _ADDED_INDEXES: list[str] = [

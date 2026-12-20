@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Flagged question — Parent — Choremeleon{% endblock %}
+{% block content %}
+
+<a class="back-link" href="/parent/reading">← Reading quizzes</a>
+
+<header class="page-header">
+  <h1>🚩 Flagged question</h1>
+  <p class="muted">{{ book.title }} · question {{ question.position }} · flagged by {{ flag.kid.avatar_emoji }} {{ flag.kid.name }} {{ flag.created_at|humantime }}
+    {% if flag.status != 'open' %} · <strong>{{ 'approved as correct' if flag.status == 'approved' else 'corrected' }}</strong>{% endif %}</p>
+</header>
+
+<section class="card">
+  <p><strong>{{ flag.reason_label }}</strong>{% if flag.note %}: “{{ flag.note }}”{% endif %}</p>
+  <p class="quiz-prompt">{{ question.prompt }}</p>
+  <ul class="status-list">
+    {% for opt in question.options %}
+      <li>{{ '✅' if opt == question.answer else '▫️' }} {{ opt }}{% if answer and opt == answer.chosen %} <span class="muted small">← {{ flag.kid.name }} chose this</span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% if others %}
+    <p class="muted small">Also flagged by:
+      {% for o in others %}{{ o.kid.name }} ({{ o.reason_label }}{% if o.note %}: {{ o.note }}{% endif %}){{ ', ' if not loop.last }}{% endfor %}</p>
+  {% endif %}
+</section>
+
+{% if flag.status == 'open' %}
+<section class="card">
+  <h2 class="section-title">The question is fine</h2>
+  <form method="post" action="/parent/reading/flag/{{ flag.id }}/approve">
+    <button type="submit" class="btn btn-primary">✅ Approve as correct</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2 class="section-title">Fix the question</h2>
+  <form method="post" action="/parent/reading/flag/{{ flag.id }}/correct" class="stack-form">
+    <div class="form-row">
+      <label for="fx-prompt">Question</label>
+      <input type="text" name="prompt" id="fx-prompt" value="{{ question.prompt }}" required>
+    </div>
+    {% for opt in question.options %}
+      <div class="form-row fix-option">
+        <label><input type="radio" name="correct" value="{{ loop.index0 }}"{% if opt == question.answer %} checked{% endif %} required> Correct</label>
+        <input type="text" name="options" value="{{ opt }}" required aria-label="Answer {{ loop.index }}">
+      </div>
+    {% endfor %}
+    <p class="muted small">Saving re-marks every quiz attempt that answered this question. Kids who now score higher get the extra points; points already paid are never taken back.</p>
+    <button type="submit" class="btn btn-reward">💾 Save the fix</button>
+  </form>
+</section>
+{% endif %}
+
+{% endblock %}

@@ -19,7 +19,7 @@
     <p class="book-facts">
       {% if book.ar_level is not none %}<span class="badge-tag">Level {{ '%.1f'|format(book.ar_level) }}</span>{% endif %}
       <span class="badge-tag">{{ question_count }} questions</span>
-      <span class="badge-tag">Pass: {{ quiz.passing_pct }}%</span>
+      <span class="badge-tag">⭐ Up to {{ full_points }} points</span>
     </p>
   </div>
 </section>
@@ -40,7 +40,7 @@
           <li>
             {% if a.finished_at %}
               <a href="/reading/attempt/{{ a.id }}">{{ '⭐' if a.passed else '📘' }} {{ a.correct }}/{{ a.total }} ({{ a.percent }}%)</a>
-              · {{ fmt_seconds(a.seconds) }} · {{ a.started_at|humantime }}
+              · {{ fmt_seconds(a.seconds) }}{% if a.points_awarded %} · +{{ a.points_awarded }} pts{% endif %} · {{ a.started_at|humantime }}
             {% else %}
               ⏳ Not finished ({{ a.answers|length }} of {{ a.total }} answered) · {{ a.started_at|humantime }}
             {% endif %}

@@ -4,7 +4,7 @@
 
 <header class="page-header">
   <h1>📚 Reading quizzes</h1>
-  <p class="muted">{{ book_count }} books have a quiz. Kids take them on the <a href="/reading">Reading</a> tab with their PIN.</p>
+  <p class="muted">{{ book_count }} books have a quiz. Kids take them on the <a href="/reading">Reading</a> tab with their PIN. Points: AR points × 10 (min 5); 100% pays all, 80–99% pays 80%, 60–79% pays 60%.</p>
   <nav class="admin-nav">
     <a href="/parent">Quick actions</a>
     <a href="/parent/kids">Kids</a>
@@ -17,6 +17,18 @@
     <a href="/admin">Admin</a>
   </nav>
 </header>
+
+{% if flags %}
+<section class="card card-notice">
+  <h2 class="section-title">🚩 Flagged questions ({{ flags|length }})</h2>
+  <ul class="status-list">
+    {% for f in flags %}
+      <li><a href="/parent/reading/flag/{{ f.id }}">{{ f.question.quiz.book.title }}: “{{ f.question.prompt }}”</a>
+        <span class="muted small">· {{ f.kid.avatar_emoji }} {{ f.kid.name }} · {{ f.reason_label }}{% if f.note %}: {{ f.note }}{% endif %} · {{ f.created_at|humantime }}</span></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
 
 <section class="card">
   <h2 class="section-title">By kid</h2>
@@ -42,7 +54,7 @@
   {% if attempts %}
   <div class="table-scroll">
   <table class="history-table">
-    <thead><tr><th>When</th><th>Kid</th><th>Book</th><th>Score</th><th>Time</th><th></th></tr></thead>
+    <thead><tr><th>When</th><th>Kid</th><th>Book</th><th>Score</th><th>Points</th><th>Time</th><th></th></tr></thead>
     <tbody>
       {% for a in attempts %}
         <tr>
@@ -56,6 +68,7 @@
               <span class="muted">⏳ {{ a.answers|length }}/{{ a.total }} so far</span>
             {% endif %}
           </td>
+          <td>{{ ('+' ~ a.points_awarded) if a.points_awarded else '' }}</td>
           <td>{{ fmt_seconds(a.seconds) }}</td>
           <td><a href="/parent/reading/attempt/{{ a.id }}">Details</a></td>
         </tr>

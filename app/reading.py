@@ -9,6 +9,12 @@ other parent page). Quizzes and covers come in through
 Timing is measured on the server: an attempt remembers which question is
 on screen and when it was first shown, so a reload doesn't restart the
 clock and a kid can't fake a time.
+
+Points: a quiz is worth the book's AR points x 10 (at least 5). A score of
+100% pays all of it, 80-99% pays 80%, 60-79% pays 60%, below 60% nothing
+(60% is also the pass mark). Each book pays once per kid: a better retake
+only pays the difference. Points are logged as approved completions of a
+hidden system chore, so balances, leaderboards and history need no changes.
 """
 from __future__ import annotations
 
@@ -19,22 +25,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import models
+from app import models, notify
 from app.auth import clear_failed_attempts, lockout_remaining, record_failed_attempt, verify_secret
 from app.database import _DATA_DIR, get_db, sqlite_path
-from app.web import redirect, render
+from app.web import base_url, redirect, render
 
 router = APIRouter()
 parent_router = APIRouter()
 
 READER_KEY = "reader"
 READER_SECONDS = 30 * 60  # a picked reader is remembered this long after their last quiz step
-DEFAULT_PASSING_PCT = 70
+PASS_PCT = 60  # also the lowest score that earns points; replaces the per-quiz passing_pct
+MIN_QUIZ_POINTS = 5
+QUIZ_CHORE_NAME = "Reading quiz"
 
 
 def _utcnow() -> datetime:
@@ -127,6 +135,71 @@ def fmt_seconds(seconds: float | None) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Points
+# ---------------------------------------------------------------------------
+
+
+def quiz_points(book: models.Book) -> int:
+    """Full points for a book's quiz: AR points x 10, at least 5."""
+    if not book.ar_points:
+        return MIN_QUIZ_POINTS
+    return max(MIN_QUIZ_POINTS, round(book.ar_points * 10))
+
+
+def score_factor(percent: int) -> float:
+    if percent >= 100:
+        return 1.0
+    if percent >= 80:
+        return 0.8
+    if percent >= PASS_PCT:
+        return 0.6
+    return 0.0
+
+
+def points_for(book: models.Book, percent: int) -> int:
+    return round(quiz_points(book) * score_factor(percent))
+
+
+def quiz_chore(db: Session) -> models.Chore:
+    """The hidden system chore that reading-quiz points are logged against."""
+    chore = db.execute(
+        select(models.Chore).where(models.Chore.is_system.is_(True), models.Chore.name == QUIZ_CHORE_NAME)
+    ).scalars().first()
+    if chore is None:
+        chore = models.Chore(
+            name=QUIZ_CHORE_NAME, description="Points for passing reading quizzes (added by the app).",
+            points=0, is_active=False, is_system=True,
+        )
+        db.add(chore)
+        db.flush()
+    return chore
+
+
+def award_points(db: Session, attempt: models.QuizAttempt) -> int:
+    """Pay this attempt's points, minus what the kid already got for this book.
+
+    Never takes points away. Returns the points paid now (0 if none). The
+    caller commits.
+    """
+    book = attempt.quiz.book
+    paid = db.execute(
+        select(func.coalesce(func.sum(models.QuizAttempt.points_awarded), 0))
+        .join(models.Quiz)
+        .where(models.QuizAttempt.kid_id == attempt.kid_id, models.Quiz.book_id == book.id)
+    ).scalar_one()
+    gain = points_for(book, attempt.percent) - paid
+    if gain <= 0:
+        return 0
+    attempt.points_awarded += gain
+    db.add(models.ChoreCompletion(
+        kid_id=attempt.kid_id, chore_id=quiz_chore(db).id, points_earned=gain,
+        note=f"📖 {book.title}: {attempt.percent}%"[:256], status=models.STATUS_APPROVED,
+    ))
+    db.flush()  # the session doesn't autoflush; the next award must see this one
+    return gain
+
+
+# ---------------------------------------------------------------------------
 # Kid routes
 # ---------------------------------------------------------------------------
 
@@ -187,6 +260,8 @@ def reading_book(book_id: int, request: Request, db: Session = Depends(get_db)) 
         request,
         "reading_book.html",
         book=book,
+        full_points=quiz_points(book),
+        pass_pct=PASS_PCT,
         quiz=quiz,
         question_count=len(quiz.questions),
         reader=reader,
@@ -263,12 +338,20 @@ def reading_attempt(attempt_id: int, request: Request, db: Session = Depends(get
     attempt = _own_attempt(attempt_id, request, db)
     if attempt.finished_at is not None:
         by_q = {a.question_id: a for a in attempt.answers}
+        flagged = set(db.execute(
+            select(models.QuizFlag.question_id).where(models.QuizFlag.attempt_id == attempt.id)
+        ).scalars())
+        _set_reader(request, attempt.kid_id)
         return render(
             request,
             "reading_result.html",
             attempt=attempt,
             book=attempt.quiz.book,
             rows=[(q, by_q.get(q.id)) for q in attempt.quiz.questions],
+            flagged=flagged,
+            flag_reasons=models.FLAG_REASONS,
+            full_points=quiz_points(attempt.quiz.book),
+            pass_pct=PASS_PCT,
             fmt_seconds=fmt_seconds,
         )
     question = _next_question(attempt)
@@ -326,10 +409,44 @@ def reading_answer(
     if _next_question(attempt) is None:
         attempt.total = len(attempt.quiz.questions)
         attempt.finished_at = now
-        attempt.passed = attempt.percent >= attempt.quiz.passing_pct
+        attempt.passed = attempt.percent >= PASS_PCT
+        award_points(db, attempt)
     db.commit()
     _set_reader(request, attempt.kid_id)
     return redirect(f"/reading/attempt/{attempt.id}")
+
+
+@router.post("/reading/attempt/{attempt_id}/flag")
+def reading_flag(
+    attempt_id: int,
+    request: Request,
+    background: BackgroundTasks,
+    question_id: Annotated[int, Form()],
+    reason: Annotated[str, Form()],
+    note: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
+) -> RedirectResponse:
+    """Kid reports a question as wrong; the parent gets a Pushover alert."""
+    attempt = _own_attempt(attempt_id, request, db)
+    url = f"/reading/attempt/{attempt.id}"
+    question = next((q for q in attempt.quiz.questions if q.id == question_id), None)
+    if attempt.finished_at is None or question is None or reason not in models.FLAG_REASONS:
+        return redirect(url)
+    already = db.execute(
+        select(models.QuizFlag).where(models.QuizFlag.attempt_id == attempt.id, models.QuizFlag.question_id == question.id)
+    ).scalars().first()
+    if already is None:
+        flag = models.QuizFlag(
+            attempt_id=attempt.id, question_id=question.id, kid_id=attempt.kid_id,
+            reason=reason, note=note.strip()[:256],
+        )
+        db.add(flag)
+        db.commit()
+        background.add_task(
+            notify.alert_quiz_flag, attempt.kid.name, attempt.quiz.book.title, question.prompt,
+            models.FLAG_REASONS[reason], flag.note, flag.id, base_url(request),
+        )
+    return redirect(url, msg="🚩 Thanks! A parent will check that question.")
 
 
 # ---------------------------------------------------------------------------
@@ -363,10 +480,17 @@ def parent_reading(request: Request, kid: int | None = None, db: Session = Depen
             "passed": sum(1 for a in done if a.passed),
             "avg": round(sum(a.percent for a in done) / len(done)) if done else None,
         })
+    flags = db.execute(
+        select(models.QuizFlag)
+        .options(selectinload(models.QuizFlag.kid), selectinload(models.QuizFlag.question).selectinload(models.QuizQuestion.quiz).selectinload(models.Quiz.book))
+        .where(models.QuizFlag.status == models.FLAG_OPEN)
+        .order_by(models.QuizFlag.created_at)
+    ).scalars().all()
     book_count = len(_latest_quizzes(db))
     return render(
         request,
         "parent_reading.html",
+        flags=flags,
         kids=kids,
         kid_filter=kid,
         attempts=attempts,
@@ -409,6 +533,113 @@ def parent_reading_attempt_delete(attempt_id: int, db: Session = Depends(get_db)
     db.delete(attempt)
     db.commit()
     return redirect("/parent/reading", msg="Quiz attempt deleted.")
+
+
+def _flag_or_404(db: Session, flag_id: int) -> models.QuizFlag:
+    flag = db.execute(
+        select(models.QuizFlag)
+        .options(
+            selectinload(models.QuizFlag.kid),
+            selectinload(models.QuizFlag.question).selectinload(models.QuizQuestion.quiz).selectinload(models.Quiz.book),
+        )
+        .where(models.QuizFlag.id == flag_id)
+    ).scalar_one_or_none()
+    if flag is None:
+        raise HTTPException(status_code=404, detail="Flag not found")
+    return flag
+
+
+@parent_router.get("/parent/reading/flag/{flag_id}", response_class=HTMLResponse)
+def parent_reading_flag(flag_id: int, request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
+    flag = _flag_or_404(db, flag_id)
+    answer = db.execute(
+        select(models.QuizAnswer).where(
+            models.QuizAnswer.attempt_id == flag.attempt_id, models.QuizAnswer.question_id == flag.question_id
+        )
+    ).scalars().first()
+    others = db.execute(
+        select(models.QuizFlag).options(selectinload(models.QuizFlag.kid))
+        .where(models.QuizFlag.question_id == flag.question_id, models.QuizFlag.id != flag.id)
+    ).scalars().all()
+    return render(
+        request, "parent_reading_flag.html",
+        flag=flag, question=flag.question, book=flag.question.quiz.book, answer=answer, others=others,
+    )
+
+
+def _close_flags(db: Session, question_id: int, status: str) -> int:
+    open_flags = db.execute(
+        select(models.QuizFlag).where(
+            models.QuizFlag.question_id == question_id, models.QuizFlag.status == models.FLAG_OPEN
+        )
+    ).scalars().all()
+    for f in open_flags:
+        f.status = status
+        f.resolved_at = _utcnow()
+    return len(open_flags)
+
+
+@parent_router.post("/parent/reading/flag/{flag_id}/approve")
+def parent_reading_flag_approve(flag_id: int, db: Session = Depends(get_db)) -> RedirectResponse:
+    """The question is fine as it is: close every open flag on it."""
+    flag = _flag_or_404(db, flag_id)
+    _close_flags(db, flag.question_id, models.FLAG_APPROVED)
+    db.commit()
+    return redirect("/parent/reading", msg="Question approved as correct.")
+
+
+def regrade_question(db: Session, question: models.QuizQuestion, old_options: list[str]) -> tuple[int, int]:
+    """Re-mark every answer to a corrected question; pay any new points.
+
+    Answers are matched by option position, so fixing the wording of an
+    option keeps the kid's choice. Scores can go down, but points already
+    paid are never taken back. Returns (attempts re-scored, points paid).
+    """
+    new_options = question.options
+    answers = db.execute(
+        select(models.QuizAnswer).where(models.QuizAnswer.question_id == question.id)
+    ).scalars().all()
+    touched: dict[int, models.QuizAttempt] = {}
+    for a in answers:
+        if a.chosen in old_options and old_options.index(a.chosen) < len(new_options):
+            a.chosen = new_options[old_options.index(a.chosen)]
+        a.is_correct = a.chosen == question.answer
+        touched[a.attempt_id] = a.attempt
+    paid = 0
+    for attempt in touched.values():
+        attempt.correct = sum(1 for x in attempt.answers if x.is_correct)
+        if attempt.finished_at is not None:
+            attempt.passed = attempt.percent >= PASS_PCT
+            paid += award_points(db, attempt)
+    return len(touched), paid
+
+
+@parent_router.post("/parent/reading/flag/{flag_id}/correct")
+def parent_reading_flag_correct(
+    flag_id: int,
+    prompt: Annotated[str, Form()],
+    options: Annotated[list[str], Form()],
+    correct: Annotated[int, Form()],
+    db: Session = Depends(get_db),
+) -> RedirectResponse:
+    """Save the parent's fix to the question, re-grade it, close its flags."""
+    flag = _flag_or_404(db, flag_id)
+    question = flag.question
+    cleaned = [o.strip() for o in options]
+    back = f"/parent/reading/flag/{flag_id}"
+    if not prompt.strip() or any(not o for o in cleaned) or len(set(cleaned)) != len(cleaned) or len(cleaned) < 2:
+        return redirect(back, error="Every answer needs text, and no two answers can be the same.")
+    if not 0 <= correct < len(cleaned):
+        return redirect(back, error="Pick which answer is correct.")
+    old_options = question.options
+    question.prompt = prompt.strip()
+    question.options_json = json.dumps(cleaned)
+    question.answer = cleaned[correct]
+    attempts, paid = regrade_question(db, question, old_options)
+    _close_flags(db, question.id, models.FLAG_CORRECTED)
+    db.commit()
+    extra = f" {paid} extra points paid." if paid else ""
+    return redirect("/parent/reading", msg=f"Question fixed; {attempts} quiz attempt(s) re-scored.{extra}")
 
 
 # ---------------------------------------------------------------------------
@@ -455,7 +686,7 @@ def import_quiz(db: Session, data: dict, cover: Path | None = None) -> str:
         target.chmod(0o644)
         book.has_cover = True
 
-    passing = int(data.get("passing_pct", DEFAULT_PASSING_PCT))
+    passing = int(data.get("passing_pct", PASS_PCT))
     latest = db.execute(
         select(models.Quiz).where(models.Quiz.book_id == book.id).order_by(models.Quiz.version.desc())
     ).scalars().first()

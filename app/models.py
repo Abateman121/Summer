@@ -70,6 +70,10 @@ class Chore(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     # Daily chores can be logged once per kid per local day.
     is_daily: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Internal chores the app logs itself (e.g. "Reading quiz" points); hidden
+    # from the chore lists and protected from edit/delete, since deleting a
+    # chore deletes its completions.
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
 
     category: Mapped[Category | None] = relationship(back_populates="chores")
@@ -371,6 +375,9 @@ class QuizAttempt(Base):
     passed: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
     # Sum of the per-question times (time spent on questions, not breaks).
     seconds: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    # Choremeleon points paid for this attempt (only the gain over the kid's
+    # earlier attempts at the same book; see reading.award_points).
+    points_awarded: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     kid: Mapped[Kid] = relationship()
     quiz: Mapped[Quiz] = relationship()
@@ -399,3 +406,41 @@ class QuizAnswer(Base):
 
     attempt: Mapped[QuizAttempt] = relationship(back_populates="answers")
     question: Mapped[QuizQuestion] = relationship()
+
+
+FLAG_OPEN = "open"
+FLAG_APPROVED = "approved"  # parent checked it: the question is fine
+FLAG_CORRECTED = "corrected"  # parent fixed the question
+FLAG_REASONS = {
+    "no_right_answer": "None of the answers is right",
+    "not_in_book": "This isn't in the book",
+    "other": "Something else is wrong",
+}
+
+
+class QuizFlag(Base):
+    """A kid's report that a quiz question is wrong, for a parent to review."""
+
+    __tablename__ = "quiz_flags"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    attempt_id: Mapped[int] = mapped_column(
+        ForeignKey("quiz_attempts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    question_id: Mapped[int] = mapped_column(
+        ForeignKey("quiz_questions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    kid_id: Mapped[int] = mapped_column(ForeignKey("kids.id", ondelete="CASCADE"), nullable=False)
+    reason: Mapped[str] = mapped_column(String(32), nullable=False)
+    note: Mapped[str] = mapped_column(String(256), default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default=FLAG_OPEN, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+
+    attempt: Mapped[QuizAttempt] = relationship()
+    question: Mapped[QuizQuestion] = relationship()
+    kid: Mapped[Kid] = relationship()
+
+    @property
+    def reason_label(self) -> str:
+        return FLAG_REASONS.get(self.reason, self.reason)

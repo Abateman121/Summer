@@ -3,16 +3,22 @@
 {% block content %}
 
 <section class="card quiz-result {{ 'quiz-result-pass' if attempt.passed else 'quiz-result-try' }}">
-  <div class="quiz-result-emoji">{{ '🎉' if attempt.passed else '📖' }}</div>
-  <h1>{% if attempt.passed %}You passed, {{ attempt.kid.name }}!{% else %}Nice try, {{ attempt.kid.name }}!{% endif %}</h1>
+  <div class="quiz-result-emoji">{{ '🏆' if attempt.percent == 100 else ('🎉' if attempt.passed else '📖') }}</div>
+  <h1>{% if attempt.percent == 100 %}Perfect score, {{ attempt.kid.name }}!{% elif attempt.passed %}You passed, {{ attempt.kid.name }}!{% else %}Nice try, {{ attempt.kid.name }}!{% endif %}</h1>
   <p class="quiz-score">{{ attempt.correct }} / {{ attempt.total }} <span>({{ attempt.percent }}%)</span></p>
   <p class="muted">{{ book.title }} · ⏱️ {{ fmt_seconds(attempt.seconds) }}</p>
-  {% if not attempt.passed %}
-    <p>You need {{ attempt.quiz.passing_pct }}% to pass. Reread the book and try again!</p>
+  {% if attempt.points_awarded %}
+    <p class="quiz-points">⭐ +{{ attempt.points_awarded }} points!</p>
+  {% elif attempt.passed %}
+    <p class="muted small">No new points: you already earned the points for this score on this book.</p>
+  {% endif %}
+  {% if attempt.percent < 100 %}
+    <p class="small">100% earns all {{ full_points }} points · 80% or more earns 80% · {{ pass_pct }}% or more earns 60%.
+      {% if not attempt.passed %}Reread the book and try again!{% endif %}</p>
   {% endif %}
   <p class="row-actions">
     <a class="btn btn-primary" href="/reading">📚 Pick another book</a>
-    {% if not attempt.passed %}
+    {% if attempt.percent < 100 %}
       <a class="btn btn-ghost" href="/reading/book/{{ book.id }}">Try again</a>
     {% endif %}
   </p>
@@ -22,10 +28,27 @@
   <h2 class="section-title">Your answers</h2>
   <ol class="quiz-review">
     {% for q, a in rows %}
-      <li class="{{ 'right' if a and a.is_correct else 'wrong' }}">
-        <span class="quiz-mark">{{ '✅' if a and a.is_correct else '❌' }}</span>
+      {% set right = a and a.is_correct %}
+      <li class="{{ 'right' if right else 'wrong' }}">
+        <span class="quiz-mark">{{ '✅' if right else '❌' }}</span>
         <span class="quiz-review-q">{{ q.prompt }}
           {% if a %}<span class="muted small">You said: {{ a.chosen }} · {{ fmt_seconds(a.seconds) }}</span>{% endif %}
+          {% if not right %}<span class="quiz-right-answer">Right answer: {{ q.answer }}</span>{% endif %}
+          {% if q.id in flagged %}
+            <span class="quiz-flagged">🚩 Reported. A parent will check it.</span>
+          {% else %}
+            <details class="quiz-flag">
+              <summary>🚩 Something wrong with this question?</summary>
+              <form method="post" action="/reading/attempt/{{ attempt.id }}/flag">
+                <input type="hidden" name="question_id" value="{{ q.id }}">
+                {% for key, label in flag_reasons.items() %}
+                  <label class="quiz-flag-reason"><input type="radio" name="reason" value="{{ key }}" required> {{ label }}</label>
+                {% endfor %}
+                <input type="text" name="note" maxlength="256" placeholder="Tell us more (optional)" autocomplete="off">
+                <button type="submit" class="btn btn-small btn-ghost">Send to a parent</button>
+              </form>
+            </details>
+          {% endif %}
         </span>
       </li>
     {% endfor %}

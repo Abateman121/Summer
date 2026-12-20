@@ -8,7 +8,7 @@
   <h1>{{ attempt.kid.avatar_emoji }} {{ attempt.kid.name }} · {{ book.title }}</h1>
   <p class="muted">
     {% if attempt.finished_at %}
-      {{ '✅ Passed' if attempt.passed else '❌ Not passed' }}: {{ attempt.correct }}/{{ attempt.total }} ({{ attempt.percent }}%, pass mark {{ attempt.quiz.passing_pct }}%)
+      {{ '✅ Passed' if attempt.passed else '❌ Not passed' }}: {{ attempt.correct }}/{{ attempt.total }} ({{ attempt.percent }}%){% if attempt.points_awarded %} · ⭐ +{{ attempt.points_awarded }} points{% endif %}
     {% else %}
       ⏳ Not finished: {{ attempt.answers|length }} of {{ attempt.total }} answered
     {% endif %}

@@ -240,6 +240,25 @@ def alert_new_request(kid_name: str, what: str, kind: str, base_url: str = "") -
     )
 
 
+def alert_quiz_flag(
+    kid_name: str, book: str, prompt: str, reason: str, note: str, flag_id: int, base_url: str = ""
+) -> None:
+    """Background task: a kid flagged a reading-quiz question as wrong."""
+    db = SessionLocal()
+    try:
+        if not get_bool(db, "alerts_enabled") or not get_bool(db, "pushover_enabled"):
+            return
+        link = (get_setting(db, "app_base_url") or base_url).rstrip("/")
+    finally:
+        db.close()
+    message = f"{book}\n“{prompt}”\n{reason}" + (f": {note}" if note else "")
+    send_pushover(
+        f"Choremeleon: {kid_name} flagged a quiz question",
+        message,
+        url=f"{link}/parent/reading/flag/{flag_id}" if link else "",
+    )
+
+
 def build_digest(db: Session) -> tuple[int, str]:
     """Return (number of pending requests, plain-text digest body)."""
     chores = db.execute(

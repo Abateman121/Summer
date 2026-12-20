@@ -18,7 +18,7 @@ os.environ.pop("KID_PIN_REQUIRED", None)
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import select  # noqa: E402
+from sqlalchemy import func, select  # noqa: E402
 
 from app import models  # noqa: E402
 from app.database import SessionLocal  # noqa: E402
@@ -308,16 +308,17 @@ def test_reading_quiz_flow_records_score_and_times(client):
     assert "Question 2 of 2" in reader.get(attempt_url).text
     reader.post(attempt_url + "/answer", data={"question_id": questions[1].id, "choice": 0})  # One: wrong
     result = reader.get(attempt_url).text
-    assert "You passed" in result and "1 / 2" in result
-    assert "Two" not in result  # the right answer isn't revealed to kids
+    assert "Nice try" in result and "1 / 2" in result  # 50% is under the 60% pass mark
+    assert "Right answer: Two" in result and "Right answer: Blue" not in result
+    assert "+0 points" not in result and "points!" not in result
     with _db() as db:
         attempt = db.get(models.QuizAttempt, attempt.id)
-        assert attempt.correct == 1 and attempt.total == 2 and attempt.passed
+        assert attempt.correct == 1 and attempt.total == 2 and not attempt.passed and attempt.points_awarded == 0
         assert [a.is_correct for a in attempt.answers] == [True, False]
         assert all(a.seconds >= 0 for a in attempt.answers)
         assert attempt.seconds == round(sum(a.seconds for a in attempt.answers), 1)
     # The shelf now shows the reader's score on the cover
-    assert "⭐ 50%" in reader.get("/reading").text
+    assert "50%" in reader.get("/reading").text
     # Parents see the attempt with the correct answers
     page = client.get("/parent/reading").text
     assert "The Test Book" in page and "Pat" in page
@@ -335,3 +336,107 @@ def test_reading_new_version_keeps_old_attempts(client):
         versions = sorted(q.version for q in book.quizzes)
         assert versions == [1, 2]
         assert db.execute(select(models.QuizAttempt).join(models.Quiz).where(models.Quiz.version == 1)).scalars().first()
+
+
+def test_reading_points_tiers():
+    from app.reading import points_for
+
+    book = models.Book(title="x", ar_points=2.0)  # worth 20
+    assert [points_for(book, p) for p in (100, 99, 80, 79, 60, 59, 0)] == [20, 16, 16, 12, 12, 0, 0]
+    assert points_for(models.Book(title="y", ar_points=0.3), 100) == 5  # minimum 5
+    assert points_for(models.Book(title="z", ar_points=None), 100) == 5
+
+
+def _take(reader, book_id, choices, kid_id=None, pin="9876"):
+    data = {"kid_id": kid_id, "kid_pin": pin} if kid_id else {}
+    url = reader.post(f"/reading/book/{book_id}/start", data=data, follow_redirects=False).headers["location"]
+    with _db() as db:
+        qs = db.get(models.QuizAttempt, int(url.rsplit("/", 1)[1])).quiz.questions
+        qids = [q.id for q in qs]
+    for qid, choice in zip(qids, choices):
+        reader.get(url)  # shows the question (answers only count for the question on screen)
+        reader.post(url + "/answer", data={"question_id": qid, "choice": choice})
+    return int(url.rsplit("/", 1)[1]), qids
+
+
+def _quiz_points(kid_id):
+    with _db() as db:
+        return db.execute(
+            select(func.coalesce(func.sum(models.ChoreCompletion.points_earned), 0))
+            .join(models.Chore).where(models.Chore.is_system.is_(True), models.ChoreCompletion.kid_id == kid_id)
+        ).scalar_one()
+
+
+def test_reading_points_flags_and_corrections(client, monkeypatch):
+    from app import notify
+
+    sent = []
+    monkeypatch.setattr(notify, "alert_quiz_flag", lambda *a: sent.append(a))
+    with _db() as db:
+        kid = db.execute(select(models.Kid).where(models.Kid.name == "Pat")).scalar_one()
+        book = models.Book(title="Points Book", ar_points=1.0)  # worth 10
+        book.quizzes = [models.Quiz(questions=[
+            models.QuizQuestion(position=i, prompt=f"Q{i}?", options_json='["A", "B", "C", "D"]', answer="A")
+            for i in range(1, 6)
+        ])]
+        db.add(book)
+        db.commit()
+        book_id, kid_id = book.id, kid.id
+    reader = TestClient(app)
+    # 4/5 = 80% -> 8 points, straight into the balance via the hidden system chore
+    a1, qids = _take(reader, book_id, [0, 0, 0, 0, 1], kid_id)
+    assert _quiz_points(kid_id) == 8
+    assert "+8 points" in reader.get(f"/reading/attempt/{a1}").text
+    assert "Reading quiz" not in client.get("/parent/chores").text  # hidden from the chore list
+    # A retake at 100% only pays the difference; another 100% pays nothing
+    _take(reader, book_id, [0] * 5)
+    assert _quiz_points(kid_id) == 10
+    _take(reader, book_id, [0] * 5)
+    assert _quiz_points(kid_id) == 10
+
+    # A 3/5 = 60% attempt by a fresh reader, then a flag on the question they missed
+    other = TestClient(app)
+    with _db() as db:
+        sam = models.Kid(name="Sam", pin=__import__("app.auth", fromlist=["hash_secret"]).hash_secret("1111"))
+        db.add(sam)
+        db.commit()
+        sam_id = sam.id
+    a2, _ = _take(other, book_id, [0, 0, 0, 2, 2], sam_id, "1111")
+    assert _quiz_points(sam_id) == 6
+    r = other.post(f"/reading/attempt/{a2}/flag", data={"question_id": qids[3], "reason": "no_right_answer", "note": "it was C"},
+                   follow_redirects=False)
+    assert "Thanks" in r.headers["location"] and len(sent) == 1
+    other.post(f"/reading/attempt/{a2}/flag", data={"question_id": qids[3], "reason": "other"})
+    assert len(sent) == 1  # one flag per question per attempt
+    assert "Reported" in other.get(f"/reading/attempt/{a2}").text
+    page = client.get("/parent/reading").text
+    assert "Flagged questions (1)" in page and "it was C" in page
+    with _db() as db:
+        flag_id = db.execute(select(models.QuizFlag.id)).scalars().first()
+    assert "Fix the question" in client.get(f"/parent/reading/flag/{flag_id}").text
+
+    # Parent fixes Q4: the right answer is C (and rewords option A). Sam's choice becomes right.
+    r = client.post(f"/parent/reading/flag/{flag_id}/correct",
+                    data={"prompt": "Q4 fixed?", "options": ["A!", "B", "C", "D"], "correct": 2}, follow_redirects=False)
+    assert "re-scored" in r.headers["location"]
+    with _db() as db:
+        q4 = db.get(models.QuizQuestion, qids[3])
+        assert q4.prompt == "Q4 fixed?" and q4.answer == "C" and q4.options[0] == "A!"
+        flag = db.get(models.QuizFlag, flag_id)
+        assert flag.status == models.FLAG_CORRECTED
+        sam_attempt = db.get(models.QuizAttempt, a2)
+        assert sam_attempt.correct == 4  # 80% now
+        pat_first = db.get(models.QuizAttempt, a1)
+        assert pat_first.correct == 3  # Pat chose A (now "A!", wrong) on Q4
+        assert [a.chosen for a in pat_first.answers][3] == "A!"  # choice kept by position
+    assert _quiz_points(sam_id) == 8  # 6 + 2 extra
+    assert _quiz_points(kid_id) == 10  # never taken back
+
+    # Approving a flag just closes it
+    a3, _ = _take(other, book_id, [0] * 5)
+    other.post(f"/reading/attempt/{a3}/flag", data={"question_id": qids[0], "reason": "not_in_book"})
+    with _db() as db:
+        flag2 = db.execute(select(models.QuizFlag).where(models.QuizFlag.attempt_id == a3)).scalar_one()
+    client.post(f"/parent/reading/flag/{flag2.id}/approve")
+    with _db() as db:
+        assert db.get(models.QuizFlag, flag2.id).status == models.FLAG_APPROVED
