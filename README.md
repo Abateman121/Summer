@@ -37,9 +37,12 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
 
 ### Engagement
 - **Leaderboard** with medals (gold / silver / bronze) on the home page.
-- **7 achievement badges** — First Steps, Half Century, Century Club,
-  Superstar, Week Warrior, Chore Champion, Big Spender. Computed
-  lazily from existing data, no separate table.
+- **29 badges**, each paying a small reward (harder = more): lifetime
+  points, chores done, streaks, busy days and weeks, reading quizzes, first
+  reward. **Champion of the Week** and **Reader of the Week** are earned again
+  every week when it resets. Earned badges are stored (kid_badges); rewards
+  are approved entries of the hidden "Badge reward" chore and never count
+  toward any badge. Only activity since the "badges_since" setting counts.
 - **Day streak** — consecutive days with at least one chore completed.
 
 ### Reading quizzes

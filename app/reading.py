@@ -32,7 +32,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import achievements, models, notify
+from app import achievements, badges, models, notify
 from app.auth import clear_failed_attempts, lockout_remaining, record_failed_attempt, verify_secret
 from app.database import _DATA_DIR, get_db, sqlite_path
 from app.web import base_url, redirect, render
@@ -461,6 +461,14 @@ def reading_answer(
         award_points(db, attempt)
     db.commit()
     _set_reader(request, attempt.kid_id)
+    if attempt.finished_at is not None:
+        new = [b for b in badges.sync_all(db) if b.kid_id == attempt.kid_id]
+        if new:
+            names = ", ".join(
+                f"{achievements.BADGES_BY_KEY[b.badge_key]['emoji']} {achievements.BADGES_BY_KEY[b.badge_key]['name']} (+{b.points})"
+                for b in new
+            )
+            return redirect(f"/reading/attempt/{attempt.id}", msg=f"🏅 New badge: {names}")
     return redirect(f"/reading/attempt/{attempt.id}")
 
 

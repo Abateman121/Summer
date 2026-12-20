@@ -363,6 +363,21 @@ class DigestScheduler:
                 digest_tick()
             except Exception:  # noqa: BLE001 - keep the scheduler alive
                 log.exception("digest tick failed")
+            try:
+                badge_tick()
+            except Exception:  # noqa: BLE001 - keep the scheduler alive
+                log.exception("badge tick failed")
+
+
+def badge_tick() -> None:
+    """Award due badges (weekly champions settle right after the week resets)."""
+    from app import badges  # local import: badges imports this module
+
+    db = SessionLocal()
+    try:
+        badges.sync_all(db)
+    finally:
+        db.close()
 
 
 def recent_email_log(db: Session, category: str = "", limit: int = 100) -> list[models.EmailLog]:

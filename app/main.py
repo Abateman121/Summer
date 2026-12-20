@@ -43,6 +43,7 @@ from starlette.background import BackgroundTask
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import achievements, admin, models, notify, reading
+from app import badges as badge_awards
 from app.auth import (
     SESSION_KEY,
     api_key_from_request,
@@ -83,6 +84,7 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         seed_if_empty(db)
+        badge_awards.sync_all(db)  # first start of v0.11.0 sets the badge fresh-start date
         no_admin = admin.admin_count(db) == 0
         notify.prune_email_log(db)
     finally:
@@ -509,6 +511,7 @@ def kid_detail(kid_id: int, request: Request, db: Session = Depends(get_db)) -> 
     ).scalar_one_or_none()
     if kid is None:
         raise HTTPException(status_code=404, detail="Kid not found")
+    badge_awards.sync_all(db)  # pay any badge just reached before the balance is read
 
     # One load of the kid's full history (with chore/reward rows preloaded);
     # balance, streak, badges, this-week totals and the timeline all use it.
@@ -533,7 +536,7 @@ def kid_detail(kid_id: int, request: Request, db: Session = Depends(get_db)) -> 
     balance = achievements.compute_balance(completions, redemptions, deductions)
     days = achievements.done_days(completions)
     streak = achievements.streak_from_days(days)
-    badges = achievements.compute_badges(completions, redemptions)
+    badges = badge_awards.badge_board(db, kid)
 
     week_start, week_end = achievements.week_bounds()
 

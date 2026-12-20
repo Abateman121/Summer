@@ -69,14 +69,15 @@
 </section>
 
 <section class="card">
-  <h2 class="section-title">🎖️ Achievements</h2>
+  <h2 class="section-title">🎖️ Badges <span class="muted small">{{ badges|selectattr('earned')|list|length }} of {{ badges|length }} · each one pays bonus points</span></h2>
   <div class="badges">
     {% for b in badges %}
       <div class="badge {% if b.earned %}badge-earned{% else %}badge-locked{% endif %}"
            title="{{ b.description }}{% if b.earned and b.earned_at %} (Earned {{ b.earned_at | humantime }}){% endif %}">
-        <div class="badge-emoji">{{ b.emoji }}</div>
+        <div class="badge-emoji">{{ b.emoji }}{% if b.weekly and b.count > 1 %}<span class="badge-count">×{{ b.count }}</span>{% endif %}</div>
         <div class="badge-name">{{ b.name }}</div>
         <div class="badge-desc">{{ b.description }}</div>
+        <div class="badge-reward">{% if b.earned and not b.weekly %}✅ +{{ b.points }} pts{% else %}+{{ b.points }} pts{% if b.weekly %} each week{% endif %}{% endif %}</div>
       </div>
     {% endfor %}
   </div>

@@ -71,44 +71,86 @@ def test_longest_streak_reached_returns_day_run_completed():
 
 # --- badges -----------------------------------------------------------------
 
+SINCE = at(1, 0)
 
-def badges(completions, redemptions=()):
-    return {b.key: b for b in a.compute_badges(completions, list(redemptions))}
+
+def system(name: str):
+    return SimpleNamespace(is_system=True, name=name)
+
+
+def quiz_pts(day: int, points: int, hour: int = 12):
+    return SimpleNamespace(completed_at=at(day, hour), points_earned=points, status=APPROVED, chore=system("Reading quiz"))
+
+
+def badge_reward(day: int, points: int):
+    return SimpleNamespace(completed_at=at(day), points_earned=points, status=APPROVED, chore=system(a.BADGE_REWARD_CHORE))
+
+
+def earned(completions, redemptions=(), quizzes=(), since=SINCE):
+    return a.badge_earn_times(completions, list(redemptions), list(quizzes), since)
+
+
+def test_every_badge_has_a_reward_and_harder_pays_more():
+    assert len(a.BADGES) == 29 and all(b["points"] > 0 for b in a.BADGES)
+    for group in (a._POINT_BADGES, a._CHORE_BADGES, a._STREAK_BADGES, a._BOOK_BADGES):
+        pts = [a.BADGES_BY_KEY[k]["points"] for k, _ in group]
+        assert pts == sorted(pts) and len(set(pts)) == len(pts)
 
 
 def test_big_spender_needs_an_approved_redemption():
-    assert not badges([chore(1)], [reward(2, status=PENDING), reward(3, status=DENIED)])["big_spender"].earned
-    b = badges([chore(1)], [reward(5, status=DENIED), reward(4)])["big_spender"]
-    assert b.earned and b.earned_at == at(4)
+    assert "big_spender" not in earned([chore(1)], [reward(2, status=PENDING), reward(3, status=DENIED)])
+    assert earned([chore(1)], [reward(5, status=DENIED), reward(4)])["big_spender"] == at(4)
 
 
-def test_week_warrior_stays_earned_after_streak_breaks():
-    completions = [chore(d) for d in range(1, 8)]  # June 1-7, nothing since
-    b = badges(completions)["week_warrior"]
-    assert b.earned
-    assert b.earned_at == at(7)
+def test_streak_badges_stay_earned_after_streak_breaks():
+    e = earned([chore(d) for d in range(1, 8)])  # June 1-7, nothing since
+    assert e["warming_up"] == at(3) and e["week_warrior"] == at(7) and "unstoppable" not in e
 
 
-def test_threshold_badges_use_the_crossing_completion():
-    completions = [chore(1, 30), chore(2, 30), chore(3, 50)]  # 30, 60, 110
-    b = badges(completions)
-    assert b["first_steps"].earned_at == at(1)
-    assert b["half_century"].earned_at == at(2)
-    assert b["century_club"].earned_at == at(3)
-    assert not b["superstar"].earned
+def test_point_thresholds_use_the_crossing_completion():
+    e = earned([chore(1, 30), chore(2, 30), chore(3, 50)])  # 30, 60, 110
+    assert e["first_steps"] == at(1) and e["half_century"] == at(2) and e["century_club"] == at(3)
+    assert "rocket" not in e and "hot_week" in e  # 110 points in one week
 
 
 def test_unapproved_and_zero_point_rows_never_earn_badges():
-    b = badges([chore(1, 500, PENDING), chore(2, 0)])
-    assert not b["first_steps"].earned
-    assert not b["half_century"].earned
+    e = earned([chore(1, 500, PENDING), chore(2, 0)])
+    assert "first_steps" not in e and "half_century" not in e
 
 
-def test_chore_champion_is_the_tenth_chore_of_a_day():
-    completions = [chore(2, hour=h) for h in range(8, 18)]  # 10 chores on June 2
-    b = badges(completions)["chore_champion"]
-    assert b.earned and b.earned_at == at(2, 17)
-    assert not badges([chore(2, hour=h) for h in range(8, 17)])["chore_champion"].earned
+def test_busy_day_badges():
+    e = earned([chore(2, hour=h) for h in range(8, 18)])  # 10 chores on June 2
+    assert e["busy_bee"] == at(2, 12) and e["chore_champion"] == at(2, 17)
+    assert "chore_champion" not in earned([chore(2, hour=h) for h in range(8, 17)])
+
+
+def test_fresh_start_ignores_activity_before_since():
+    old = [chore(1, 100), chore(2, 100)]
+    assert earned(old, since=at(3)) == {}
+    assert earned(old + [chore(4, 60)], since=at(3))["half_century"] == at(4)
+
+
+def test_quiz_points_count_as_points_not_chores_and_rewards_count_for_nothing():
+    e = earned([quiz_pts(1, 60), badge_reward(2, 500)])
+    assert e["half_century"] == at(1)
+    assert "first_steps" not in e and "superstar" not in e  # no real chore; reward points ignored
+
+
+def test_reading_badges():
+    q = [a.QuizPass(at(1), 1, 80, True), a.QuizPass(at(2), 1, 100, True), a.QuizPass(at(3), 2, 40, False)]
+    q += [a.QuizPass(at(4 + i), 10 + i, 70, True) for i in range(4)]  # books 1, 10-13 = 5 books
+    e = earned([], quizzes=q)
+    assert e["bookworm"] == at(1) and e["perfect_score"] == at(2) and e["book_stack"] == at(7)
+    assert "brainiac" not in e
+
+
+def test_weekly_points_and_winners():
+    rows = [chore(1, 30), quiz_pts(2, 8), badge_reward(3, 10), chore(9, 50)]  # June 1-7 is Mon-Sun 2026
+    start, end = a.week_bounds(date(2026, 6, 1))
+    assert a.week_points(rows, start, end, SINCE) == 38
+    assert a.week_points(rows, start, end, SINCE, quiz_only=True) == 8
+    assert a.weekly_winners({1: 38, 2: 38, 3: 5}) == [1, 2]
+    assert a.weekly_winners({1: 0, 2: 0}) == []
 
 
 # --- time helpers -----------------------------------------------------------

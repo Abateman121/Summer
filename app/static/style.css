@@ -1435,3 +1435,12 @@ h1 { color: var(--text); }
 .limit-row { display: flex; gap: 8px; }
 .limit-row input { flex: 1; min-width: 0; }
 .quiz-limit-reached { font-weight: 700; padding: 12px; border-radius: var(--radius-sm); background: var(--bg); text-align: center; }
+
+/* Badges with rewards (v0.11.0) */
+.badge-reward { margin-top: 4px; font-size: 0.75rem; font-weight: 700; color: var(--reward-dark); }
+:root[data-theme="dark"] .badge-reward { color: var(--reward); }
+.badge-emoji { position: relative; }
+.badge-count {
+  position: absolute; top: -6px; right: -10px; font-size: 0.7rem; font-weight: 800; padding: 1px 5px;
+  border-radius: 999px; background: var(--gold); color: #1e1b2e;
+}

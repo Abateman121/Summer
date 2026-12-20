@@ -452,3 +452,22 @@ class QuizFlag(Base):
     @property
     def reason_label(self) -> str:
         return FLAG_REASONS.get(self.reason, self.reason)
+
+
+class KidBadge(Base):
+    """A badge a kid has earned (v0.11.0). One-time badges have period "";
+    weekly badges have the week's Monday ("2026-12-14") so they can be earned
+    again each week. `points` is the reward paid (see app/badges.py)."""
+
+    __tablename__ = "kid_badges"
+    __table_args__ = (UniqueConstraint("kid_id", "badge_key", "period"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kid_id: Mapped[int] = mapped_column(ForeignKey("kids.id", ondelete="CASCADE"), nullable=False, index=True)
+    badge_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    period: Mapped[str] = mapped_column(String(10), default="", nullable=False)
+    earned_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+
+    kid: Mapped[Kid] = relationship()

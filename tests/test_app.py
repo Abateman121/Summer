@@ -363,7 +363,7 @@ def _quiz_points(kid_id):
     with _db() as db:
         return db.execute(
             select(func.coalesce(func.sum(models.ChoreCompletion.points_earned), 0))
-            .join(models.Chore).where(models.Chore.is_system.is_(True), models.ChoreCompletion.kid_id == kid_id)
+            .join(models.Chore).where(models.Chore.name == "Reading quiz", models.ChoreCompletion.kid_id == kid_id)
         ).scalar_one()
 
 
@@ -512,3 +512,36 @@ def test_book_page_shows_points_per_picked_reader(client):
     assert 'id="points-badge"' in page
     assert "Up to 5 points for Limit" in page  # the 0.5x kid
     assert "Up to 10 points for Sam" in page  # a 1x kid
+
+
+def test_badges_pay_rewards_once_and_weekly_champions_settle_once(client):
+    from datetime import timedelta
+
+    from app import achievements, badges, notify
+
+    with _db() as db:
+        a_kid, b_kid = models.Kid(name="BadgeA"), models.Kid(name="BadgeB")
+        chore = models.Chore(name="Badge test chore", points=60)
+        db.add_all([a_kid, b_kid, chore])
+        db.commit()
+        # Start counting badges two weeks ago, and give A the best week last week.
+        last_week_start, _ = achievements.week_bounds(achievements.local_today() - timedelta(days=7))
+        notify.set_setting(db, badges.SINCE_KEY, (last_week_start - timedelta(days=7)).isoformat())
+        notify.set_setting(db, "badges_weekly_settled", "")
+        for kid, pts in ((a_kid, 60), (b_kid, 20)):
+            db.add(models.ChoreCompletion(kid_id=kid.id, chore_id=chore.id, points_earned=pts,
+                                          completed_at=last_week_start + timedelta(hours=10)))
+        db.commit()
+        a_id, b_id = a_kid.id, b_kid.id
+        new = badges.sync_all(db)
+        mine = {(b.kid_id, b.badge_key) for b in new}
+        assert {(a_id, "first_steps"), (a_id, "half_century"), (a_id, "champion_of_week"), (b_id, "first_steps")} <= mine
+        assert (b_id, "champion_of_week") not in mine and (b_id, "half_century") not in mine
+        assert badges.sync_all(db) == []  # idempotent: nothing twice
+        rewards = db.execute(
+            select(models.ChoreCompletion).join(models.Chore)
+            .where(models.Chore.name == achievements.BADGE_REWARD_CHORE, models.ChoreCompletion.kid_id == a_id)
+        ).scalars().all()
+        assert sorted(r.points_earned for r in rewards) == sorted([1, 2, 10])  # first steps, 50 pts, champion
+    page = client.get(f"/kid/{a_id}").text
+    assert "Champion of the Week" in page and "+10 pts each week" in page and "✅ +2 pts" in page

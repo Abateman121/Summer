@@ -139,128 +139,183 @@ def longest_streak_reached(days: set[date], length: int) -> date | None:
     return None
 
 
-@dataclass(frozen=True)
-class Badge:
-    key: str
-    name: str
-    emoji: str
-    description: str
-    earned: bool
-    earned_at: datetime | None
+# ---------------------------------------------------------------------------
+# Badges (v0.11.0)
+# ---------------------------------------------------------------------------
+# Every badge pays a small reward when earned (harder = more). One-time
+# badges are earned once; weekly ones (Champion / Reader of the Week) can be
+# earned again every week, at the reset. Earned badges are stored by
+# app/badges.py; this module only works out *when* each one was reached.
+# Reward points never count toward any badge, and only activity since the
+# "badges since" date counts (a fresh start when this version went live).
 
+BADGE_REWARD_CHORE = "Badge reward"  # hidden system chore the rewards are logged against
 
-# The set of badges the app tracks. Order = display order.
 BADGES: list[dict] = [
-    {
-        "key": "first_steps",
-        "name": "First Steps",
-        "emoji": "🎉",
-        "description": "Completed your very first chore.",
-    },
-    {
-        "key": "half_century",
-        "name": "Half Century",
-        "emoji": "💵",
-        "description": "Earned 50 lifetime points.",
-    },
-    {
-        "key": "century_club",
-        "name": "Century Club",
-        "emoji": "💯",
-        "description": "Earned 100 lifetime points.",
-    },
-    {
-        "key": "superstar",
-        "name": "Superstar",
-        "emoji": "🌟",
-        "description": "Earned 500 lifetime points.",
-    },
-    {
-        "key": "week_warrior",
-        "name": "Week Warrior",
-        "emoji": "🔥",
-        "description": "Hit a 7-day completion streak.",
-    },
-    {
-        "key": "chore_champion",
-        "name": "Chore Champion",
-        "emoji": "🏆",
-        "description": "Completed 10 chores in a single day.",
-    },
-    {
-        "key": "big_spender",
-        "name": "Big Spender",
-        "emoji": "🎁",
-        "description": "Redeemed your first reward.",
-    },
+    # Lifetime points (chores + reading quizzes)
+    {"key": "half_century", "name": "Half Century", "emoji": "💵", "points": 2, "description": "Earn 50 points."},
+    {"key": "century_club", "name": "Century Club", "emoji": "💯", "points": 3, "description": "Earn 100 points."},
+    {"key": "rocket", "name": "Rocket", "emoji": "🚀", "points": 5, "description": "Earn 250 points."},
+    {"key": "superstar", "name": "Superstar", "emoji": "🌟", "points": 8, "description": "Earn 500 points."},
+    {"key": "diamond", "name": "Diamond", "emoji": "💎", "points": 12, "description": "Earn 1,000 points."},
+    {"key": "royalty", "name": "Royalty", "emoji": "👑", "points": 20, "description": "Earn 2,500 points."},
+    {"key": "legend", "name": "Legend", "emoji": "🏰", "points": 30, "description": "Earn 5,000 points."},
+    # Chores done
+    {"key": "first_steps", "name": "First Steps", "emoji": "🎉", "points": 1, "description": "Finish your first chore."},
+    {"key": "helper", "name": "Helper", "emoji": "🧹", "points": 2, "description": "Finish 10 chores."},
+    {"key": "hard_worker", "name": "Hard Worker", "emoji": "🛠️", "points": 3, "description": "Finish 25 chores."},
+    {"key": "workhorse", "name": "Workhorse", "emoji": "💪", "points": 5, "description": "Finish 50 chores."},
+    {"key": "machine", "name": "Machine", "emoji": "🦾", "points": 10, "description": "Finish 100 chores."},
+    {"key": "hall_of_fame", "name": "Hall of Fame", "emoji": "🏅", "points": 20, "description": "Finish 250 chores."},
+    # Streaks (days in a row with a chore)
+    {"key": "warming_up", "name": "Warming Up", "emoji": "🔥", "points": 3, "description": "Do chores 3 days in a row."},
+    {"key": "week_warrior", "name": "Week Warrior", "emoji": "🔥", "points": 8, "description": "Do chores 7 days in a row."},
+    {"key": "unstoppable", "name": "Unstoppable", "emoji": "☄️", "points": 15, "description": "Do chores 14 days in a row."},
+    {"key": "iron_will", "name": "Iron Will", "emoji": "🌋", "points": 30, "description": "Do chores 30 days in a row."},
+    # Big days and weeks
+    {"key": "busy_bee", "name": "Busy Bee", "emoji": "⚡", "points": 3, "description": "Finish 5 chores in one day."},
+    {"key": "chore_champion", "name": "Chore Champion", "emoji": "🏆", "points": 10, "description": "Finish 10 chores in one day."},
+    {"key": "hot_week", "name": "Hot Week", "emoji": "📈", "points": 5, "description": "Earn 100 points in one week."},
+    {"key": "whirlwind", "name": "Whirlwind", "emoji": "🌪️", "points": 12, "description": "Earn 200 points in one week."},
+    # Reading quizzes
+    {"key": "bookworm", "name": "Bookworm", "emoji": "📖", "points": 2, "description": "Pass your first reading quiz."},
+    {"key": "perfect_score", "name": "Perfect Score", "emoji": "🎯", "points": 3, "description": "Get 100% on a reading quiz."},
+    {"key": "book_stack", "name": "Book Stack", "emoji": "📚", "points": 5, "description": "Pass quizzes on 5 books."},
+    {"key": "brainiac", "name": "Brainiac", "emoji": "🧠", "points": 10, "description": "Pass quizzes on 10 books."},
+    {"key": "wise_owl", "name": "Wise Owl", "emoji": "🦉", "points": 20, "description": "Pass quizzes on 25 books."},
+    # Other
+    {"key": "big_spender", "name": "Big Spender", "emoji": "🎁", "points": 2, "description": "Redeem your first reward."},
+    # Weekly: earned again every week, when the week resets
+    {"key": "champion_of_week", "name": "Champion of the Week", "emoji": "🥇", "points": 10, "weekly": True,
+     "description": "Most points of everyone in a week (ties all win)."},
+    {"key": "reader_of_week", "name": "Reader of the Week", "emoji": "📘", "points": 5, "weekly": True,
+     "description": "Most reading quiz points in a week (ties all win)."},
 ]
+BADGES_BY_KEY = {b["key"]: b for b in BADGES}
 
-_POINT_THRESHOLDS = {"half_century": 50, "century_club": 100, "superstar": 500}
+_POINT_BADGES = [("half_century", 50), ("century_club", 100), ("rocket", 250), ("superstar", 500),
+                 ("diamond", 1000), ("royalty", 2500), ("legend", 5000)]
+_CHORE_BADGES = [("first_steps", 1), ("helper", 10), ("hard_worker", 25), ("workhorse", 50),
+                 ("machine", 100), ("hall_of_fame", 250)]
+_STREAK_BADGES = [("warming_up", 3), ("week_warrior", 7), ("unstoppable", 14), ("iron_will", 30)]
+_DAY_BADGES = [("busy_bee", 5), ("chore_champion", 10)]
+_WEEK_BADGES = [("hot_week", 100), ("whirlwind", 200)]
+_BOOK_BADGES = [("book_stack", 5), ("brainiac", 10), ("wise_owl", 25)]
 
 
-def compute_badges(
-    completions: Iterable[models.ChoreCompletion],
-    redemptions: Iterable[models.RewardRedemption],
-) -> list[Badge]:
-    """Return the full badge list with earned / earned_at populated.
+@dataclass(frozen=True)
+class QuizPass:
+    """A finished reading quiz, as badges see it."""
 
-    Badges stay earned once earned. `earned_at` is the moment the badge
-    was actually reached: the completion that crossed a point threshold,
-    the chore that finished the 7th day in a row, the 10th chore of a day.
+    finished_at: datetime
+    book_id: int
+    percent: int
+    passed: bool
+
+
+def _utc(dt: datetime) -> datetime:
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _kind(c) -> str:
+    """'chore' (a real chore), 'quiz' (reading quiz points) or 'reward' (badge reward)."""
+    chore = getattr(c, "chore", None)
+    if chore is None or not getattr(chore, "is_system", False):
+        return "chore"
+    return "reward" if chore.name == BADGE_REWARD_CHORE else "quiz"
+
+
+def badge_earn_times(
+    completions: Iterable,
+    redemptions: Iterable,
+    quizzes: Iterable[QuizPass],
+    since: datetime,
+) -> dict[str, datetime]:
+    """When each one-time badge was first reached: {key: datetime}.
+
+    Counts only approved rows at or after `since`. Points come from chores
+    and reading quizzes; chores done, streaks and busy days only from real
+    chores (approved, more than 0 points); badge rewards count for nothing.
     """
-    approved = sorted(_approved_only(completions), key=lambda c: c.completed_at)
-    done = [c for c in approved if (c.points_earned or 0) > 0]
+    since = _utc(since)
+    rows = sorted(
+        (c for c in _approved_only(completions) if _utc(c.completed_at) >= since and _kind(c) != "reward"),
+        key=lambda c: _utc(c.completed_at),
+    )
+    earned: dict[str, datetime] = {}
 
-    # When each point threshold was crossed (running total of approved points)
-    crossed: dict[str, datetime] = {}
+    def hit(key: str, when: datetime) -> None:
+        earned.setdefault(key, _utc(when))
+
     running = 0
-    for c in approved:
-        running += c.points_earned or 0
-        for key, need in _POINT_THRESHOLDS.items():
-            if key not in crossed and running >= need:
-                crossed[key] = c.completed_at
-
-    # Week Warrior: the first chore on the day a 7-day run was completed
-    week_warrior_at = None
-    run_day = longest_streak_reached({to_local_date(c.completed_at) for c in done}, 7)
-    if run_day is not None:
-        week_warrior_at = next(c.completed_at for c in done if to_local_date(c.completed_at) == run_day)
-
-    # Chore Champion: the 10th chore on the first day with 10
-    champion_at = None
+    done = 0
     per_day: Counter[date] = Counter()
-    for c in done:
-        d = to_local_date(c.completed_at)
-        per_day[d] += 1
-        if per_day[d] == 10:
-            champion_at = c.completed_at
-            break
+    per_week: Counter[date] = Counter()
+    for c in rows:
+        when = _utc(c.completed_at)
+        pts = c.points_earned or 0
+        running += pts
+        for key, need in _POINT_BADGES:
+            if running >= need:
+                hit(key, when)
+        week = start_of_week(to_local_date(when))
+        per_week[week] += pts
+        for key, need in _WEEK_BADGES:
+            if per_week[week] >= need:
+                hit(key, when)
+        if _kind(c) == "chore" and pts > 0:
+            done += 1
+            for key, need in _CHORE_BADGES:
+                if done >= need:
+                    hit(key, when)
+            day = to_local_date(when)
+            per_day[day] += 1
+            for key, need in _DAY_BADGES:
+                if per_day[day] >= need:
+                    hit(key, when)
 
-    first_redemption_at = min(
-        (r.redeemed_at for r in redemptions if r.status == models.STATUS_APPROVED),
+    real = [c for c in rows if _kind(c) == "chore" and (c.points_earned or 0) > 0]
+    days = {to_local_date(_utc(c.completed_at)) for c in real}
+    for key, length in _STREAK_BADGES:
+        day = longest_streak_reached(days, length)
+        if day is not None:
+            hit(key, next(_utc(c.completed_at) for c in real if to_local_date(_utc(c.completed_at)) == day))
+
+    books: set[int] = set()
+    for q in sorted((q for q in quizzes if q.passed and _utc(q.finished_at) >= since), key=lambda q: _utc(q.finished_at)):
+        hit("bookworm", q.finished_at)
+        if q.percent >= 100:
+            hit("perfect_score", q.finished_at)
+        books.add(q.book_id)
+        for key, need in _BOOK_BADGES:
+            if len(books) >= need:
+                hit(key, q.finished_at)
+
+    first_reward = min(
+        (_utc(r.redeemed_at) for r in redemptions if r.status == models.STATUS_APPROVED and _utc(r.redeemed_at) >= since),
         default=None,
     )
+    if first_reward is not None:
+        hit("big_spender", first_reward)
+    return earned
 
-    earned_at: dict[str, datetime | None] = {
-        "first_steps": done[0].completed_at if done else None,
-        "half_century": crossed.get("half_century"),
-        "century_club": crossed.get("century_club"),
-        "superstar": crossed.get("superstar"),
-        "week_warrior": week_warrior_at,
-        "chore_champion": champion_at,
-        "big_spender": first_redemption_at,
-    }
-    return [
-        Badge(
-            key=spec["key"],
-            name=spec["name"],
-            emoji=spec["emoji"],
-            description=spec["description"],
-            earned=earned_at[spec["key"]] is not None,
-            earned_at=earned_at[spec["key"]],
-        )
-        for spec in BADGES
-    ]
+
+def week_points(completions: Iterable, week_start: datetime, week_end: datetime, since: datetime,
+                quiz_only: bool = False) -> int:
+    """A kid's points in [week_start, week_end) for the weekly badges (no badge rewards)."""
+    lo = max(_utc(week_start), _utc(since))
+    return sum(
+        c.points_earned or 0
+        for c in _approved_only(completions)
+        if lo <= _utc(c.completed_at) < _utc(week_end)
+        and _kind(c) != "reward" and (not quiz_only or _kind(c) == "quiz")
+    )
+
+
+def weekly_winners(totals: dict[int, int]) -> list[int]:
+    """Kids with the most points (ties all win); nobody when the best is 0."""
+    best = max(totals.values(), default=0)
+    return sorted(k for k, v in totals.items() if v == best) if best > 0 else []
 
 
 def start_of_week(d: date | None = None) -> date:
