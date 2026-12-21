@@ -44,7 +44,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.background import BackgroundTask
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import achievements, admin, models, notify, payday, reading, required
+from app import achievements, admin, logfile, models, notify, payday, reading, required
 from app import badges as badge_awards
 from app.auth import (
     SESSION_EPOCH_SETTING,
@@ -76,6 +76,8 @@ from app.web import render as _render
 
 log = logging.getLogger("summer")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
+# Also write the log to a rotating file beside the database (survives redeploys).
+logfile.setup(str(sqlite_path()) if sqlite_path() else None)
 
 
 # ---------------------------------------------------------------------------

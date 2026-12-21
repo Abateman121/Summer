@@ -760,3 +760,23 @@ def test_must_dos_done_alerts_parent_once(client, monkeypatch):
     assert len(sent) == 1 and sent[0][0] == "Ticker" and sent[0][1] == ["🛏️ Bed", "🪥 Teeth"]
     client.post(f"/kid/{kid_id}/must-do", data={"required_ids": [b_id]})  # already ticked
     assert len(sent) == 1
+
+
+def test_log_file_rotates_by_size_and_day(tmp_path):
+    import logging
+    from datetime import date, timedelta
+
+    from app import logfile
+
+    h = logfile.SizeOrDailyRotatingFileHandler(str(tmp_path / "t.log"), max_bytes=200, backup_count=3)
+    h.setFormatter(logging.Formatter("%(message)s"))
+    rec = lambda msg: logging.LogRecord("t", logging.INFO, __file__, 1, msg, None, None)  # noqa: E731
+    for i in range(30):
+        h.emit(rec(f"line {i:02d} " + "x" * 20))
+    names = sorted(p.name for p in tmp_path.iterdir())
+    assert names == ["t.log", "t.log.1", "t.log.2", "t.log.3"]  # size rotation, only 3 kept
+    h._day = date.today() - timedelta(days=1)  # pretend the file is from yesterday
+    h.emit(rec("new day"))
+    assert (tmp_path / "t.log").read_text().strip() == "new day"
+    h.close()
+    assert logfile.log_dir("/app/data/choremeleon.db").as_posix() == "/app/data/logs"
