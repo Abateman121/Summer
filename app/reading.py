@@ -447,6 +447,7 @@ def reading_attempt(attempt_id: int, request: Request, db: Session = Depends(get
 def reading_answer(
     attempt_id: int,
     request: Request,
+    background: BackgroundTasks,
     question_id: Annotated[int, Form()],
     choice: Annotated[int, Form()],
     db: Session = Depends(get_db),
@@ -481,9 +482,18 @@ def reading_answer(
         attempt.finished_at = now
         attempt.passed = attempt.percent >= PASS_PCT
         if required.gate_open(db, attempt.kid_id):
-            award_points(db, attempt)
+            gain = award_points(db, attempt)
+            points = f"+{gain} points" if gain else "No new points"
         else:
             attempt.points_held = True  # paid when today's must-dos are done
+            points = "Points on hold until today's must-dos are done"
+        if not attempt.passed:
+            points = f"No points (needs {PASS_PCT}%)"
+        background.add_task(
+            notify.alert_quiz_done, attempt.kid.name, attempt.quiz.book.title,
+            f"{attempt.correct}/{attempt.total} ({attempt.percent}%)", attempt.passed, points,
+            fmt_seconds(attempt.seconds), base_url(request),
+        )
     db.commit()
     _set_reader(request, attempt.kid_id)
     if attempt.finished_at is not None:

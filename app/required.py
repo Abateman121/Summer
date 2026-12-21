@@ -162,20 +162,24 @@ def kid_tick_must_dos(
     if problem:
         return redirect(back, error=problem)
     todays = {c.id: c for c, _ in todays_list(db, kid.id)}
-    ticked = 0
+    ticked = []
     for rid in required_ids:
         chore = todays.get(rid)
         if chore is not None and tick(db, chore):
-            ticked += 1
+            ticked.append(f"{chore.emoji} {chore.name}")
     db.commit()
     if not ticked:
         return redirect(back, error="Those must-dos were already ticked.")
     done_msg = _after_ticks(db, kid)
     left = still_to_do(db, kid.id)
     if not left:
-        # The kid just finished the day: one alert for the parent (none for parent ticks)
+        # The kid just finished the day (parent ticks never alert)
         done = [f"{c.emoji} {c.name}" for c, _ in todays_list(db, kid.id)]
         background.add_task(notify.alert_must_dos_done, kid.name, done, base_url(request))
+    else:
+        background.add_task(
+            notify.alert_must_dos_ticked, kid.name, ticked, [f"{c.emoji} {c.name}" for c in left], base_url(request)
+        )
     if done_msg:
         return redirect(back, msg=done_msg)
     return redirect(back, msg=f"👍 Nice! {len(left)} must-do{'s' if len(left) != 1 else ''} left today.")

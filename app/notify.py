@@ -256,6 +256,40 @@ def alert_must_dos_done(kid_name: str, done: list[str], base_url: str = "") -> N
     )
 
 
+def alert_must_dos_ticked(kid_name: str, ticked: list[str], left: list[str], base_url: str = "") -> None:
+    """Background task: a kid ticked some must-dos, with more still to do today."""
+    db = SessionLocal()
+    try:
+        if not get_bool(db, "alerts_enabled") or not get_bool(db, "pushover_enabled"):
+            return
+        link = (get_setting(db, "app_base_url") or base_url).rstrip("/")
+    finally:
+        db.close()
+    send_pushover(
+        f"Choremeleon: {kid_name} ticked {len(ticked)} must-do{'s' if len(ticked) != 1 else ''} ({len(left)} left)",
+        "\n".join([f"✅ {name}" for name in ticked] + [f"⬜ {name}" for name in left]),
+        url=f"{link}/parent/must-dos" if link else "",
+    )
+
+
+def alert_quiz_done(
+    kid_name: str, book: str, score: str, passed: bool, points: str, took: str, base_url: str = ""
+) -> None:
+    """Background task: a kid finished a reading quiz (passed or not)."""
+    db = SessionLocal()
+    try:
+        if not get_bool(db, "alerts_enabled") or not get_bool(db, "pushover_enabled"):
+            return
+        link = (get_setting(db, "app_base_url") or base_url).rstrip("/")
+    finally:
+        db.close()
+    send_pushover(
+        f"Choremeleon: {kid_name} {'passed' if passed else 'did not pass'} a reading quiz",
+        f"📖 {book}\nScore: {score}\n{points}\nTime: {took}",
+        url=f"{link}/parent/reading" if link else "",
+    )
+
+
 def alert_quiz_flag(
     kid_name: str, book: str, prompt: str, reason: str, note: str, flag_id: int, base_url: str = ""
 ) -> None:

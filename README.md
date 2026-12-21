@@ -103,8 +103,8 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
   `/admin`: app-wide settings, test email, email log, other admins.
 - **Outbound email via Gmail SMTP** (STARTTLS, app password), configured
   on the admin page or with `SMTP_*` env vars. Every send is logged.
-- **Pending-request alerts** — a Pushover ping the moment a kid submits a
-  chore or reward request, and/or a daily email digest of everything
+- **Activity alerts** — a Pushover ping the moment a kid submits a chore or
+  reward request, finishes a reading quiz or ticks must-dos, and/or a daily email digest of everything
   waiting. One master switch turns all alerts off.
 - **Admin password reset** by email link (1 hour), plus a break-glass
   command: `docker exec -it choremeleon python -m app reset-admin-password`.

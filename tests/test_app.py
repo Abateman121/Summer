@@ -372,6 +372,8 @@ def test_reading_points_flags_and_corrections(client, monkeypatch):
 
     sent = []
     monkeypatch.setattr(notify, "alert_quiz_flag", lambda *a: sent.append(a))
+    finished = []
+    monkeypatch.setattr(notify, "alert_quiz_done", lambda *a: finished.append(a))
     with _db() as db:
         kid = db.execute(select(models.Kid).where(models.Kid.name == "Pat")).scalar_one()
         book = models.Book(title="Points Book", ar_points=1.0)  # worth 10
@@ -385,6 +387,8 @@ def test_reading_points_flags_and_corrections(client, monkeypatch):
     reader = TestClient(app)
     # 4/5 = 80% -> 8 points, straight into the balance via the hidden system chore
     a1, qids = _take(reader, book_id, [0, 0, 0, 0, 1], kid_id)
+    assert len(finished) == 1  # one alert per finished quiz, not per answer
+    assert finished[0][:5] == ("Pat", "Points Book", "4/5 (80%)", True, "+8 points")
     assert _quiz_points(kid_id) == 8
     assert "+8 points" in reader.get(f"/reading/attempt/{a1}").text
     assert "Reading quiz" not in client.get("/parent/chores").text  # hidden from the chore list
@@ -393,6 +397,7 @@ def test_reading_points_flags_and_corrections(client, monkeypatch):
     assert _quiz_points(kid_id) == 10
     _take(reader, book_id, [0] * 5)
     assert _quiz_points(kid_id) == 10
+    assert [f[4] for f in finished] == ["+8 points", "+2 points", "No new points"]
 
     # A 3/5 = 60% attempt by a fresh reader, then a flag on the question they missed
     other = TestClient(app)
@@ -743,7 +748,9 @@ def test_must_dos_done_alerts_parent_once(client, monkeypatch):
     from app import notify
 
     sent = []
+    partial = []
     monkeypatch.setattr(notify, "alert_must_dos_done", lambda *a: sent.append(a))
+    monkeypatch.setattr(notify, "alert_must_dos_ticked", lambda *a: partial.append(a))
     with _db() as db:
         kid = models.Kid(name="Ticker")
         db.add(kid)
@@ -755,11 +762,12 @@ def test_must_dos_done_alerts_parent_once(client, monkeypatch):
         kid_id, a_id, b_id = kid.id, a.id, b.id
 
     client.post(f"/kid/{kid_id}/must-do", data={"required_ids": [a_id]})
-    assert sent == []  # one left: no alert yet
+    assert sent == []  # one left: a progress alert, not the all-done one
+    assert len(partial) == 1 and partial[0][:3] == ("Ticker", ["🛏️ Bed"], ["🪥 Teeth"])
     client.post(f"/kid/{kid_id}/must-do", data={"required_ids": [b_id]})
     assert len(sent) == 1 and sent[0][0] == "Ticker" and sent[0][1] == ["🛏️ Bed", "🪥 Teeth"]
     client.post(f"/kid/{kid_id}/must-do", data={"required_ids": [b_id]})  # already ticked
-    assert len(sent) == 1
+    assert len(sent) == 1 and len(partial) == 1
 
 
 def test_log_file_rotates_by_size_and_day(tmp_path):
