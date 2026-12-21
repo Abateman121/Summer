@@ -4,7 +4,7 @@
 
 <header class="page-header">
   <h1>🛡️ Admin</h1>
-  <p class="muted">Signed in as {{ admin.email }} · <a href="/admin/logout">Sign out</a> · <a href="/parent">Parent area</a></p>
+  <p class="muted">Signed in as {{ admin.email }} · <form method="post" action="/admin/logout" class="nav-logout-form"><button type="submit" class="link-button">Sign out</button></form> · <a href="/parent">Parent area</a></p>
 </header>
 
 <section class="card">

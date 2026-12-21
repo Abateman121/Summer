@@ -189,7 +189,7 @@ def test_stats_api_requires_key(client):
 
 
 def test_admin_login_and_reset_flow(client):
-    client.get("/admin/logout")
+    client.post("/admin/logout")
     r = client.post("/admin/login", data={"email": "admin@example.com", "password": "wrong password"},
                     follow_redirects=False)
     assert "error" in r.headers["location"]
@@ -680,3 +680,58 @@ def test_parent_history_shows_weekly_results(client):
     assert "This week so far" in this_week and "<strong>+777</strong>" not in this_week and "Newer" not in this_week
     assert client.get("/parent/history?week=garbage").status_code == 200
     assert "Weekly results" not in client.get("/").text  # parents only
+
+
+def test_security_hardening(client):
+    """v0.14.0 pentest fixes: headers, private docs, POST logout, revocable
+    sessions, overflow ids, internet login cap, Secure cookie on https."""
+    from app import auth
+
+    r = client.get("/")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["x-frame-options"] == "SAMEORIGIN" and "frame-ancestors 'self'" in r.headers["content-security-policy"]
+    embed = client.get("/embed/kids")
+    assert "x-frame-options" not in embed.headers and "frame-ancestors" not in embed.headers["content-security-policy"]
+    assert client.get("/kid/99999999999999999999999").status_code == 404
+    assert client.get("/redoc").status_code == 404
+
+    client.post("/logout")
+    assert client.get("/docs", follow_redirects=False).status_code == 303
+    assert client.get("/openapi.json", follow_redirects=False).status_code == 303
+    assert client.get("/logout").status_code == 405  # no cross-site logout links
+
+    # Parent session is tied to the PIN: a PIN change ends it
+    client.post("/login", data={"pin": "2468", "next": "/parent"})
+    assert client.get("/parent", follow_redirects=False).status_code == 200
+    assert client.get("/openapi.json").status_code == 200 and "Choremeleon API" in client.get("/docs").text
+    os.environ["PARENT_PIN"] = "13579"
+    try:
+        assert client.get("/parent", follow_redirects=False).status_code == 303
+    finally:
+        os.environ["PARENT_PIN"] = "2468"
+    assert client.get("/parent", follow_redirects=False).status_code == 200  # old PIN back: valid again
+
+    # A copied cookie stops working after "Log out all devices"
+    copied = dict(client.cookies)
+    r = client.post("/parent/logout-everywhere", follow_redirects=False)
+    assert r.headers["location"].startswith("/login")
+    other = TestClient(app, cookies=copied)
+    assert other.get("/parent", follow_redirects=False).status_code == 303
+    client.post("/login", data={"pin": "2468", "next": "/parent"})
+    assert client.get("/parent", follow_redirects=False).status_code == 200
+
+    # Internet addresses share a failed-login budget; LAN never hits it
+    assert auth.is_internet_ip("8.8.8.8") and not auth.is_internet_ip("10.40.2.5")
+    assert not auth.is_internet_ip("172.30.0.95") and not auth.is_internet_ip("100.101.1.1")
+    for i in range(auth._INTERNET_MAX_ATTEMPTS):
+        auth.record_failed_attempt(f"login:203.0.113.{i}", "login:internet")
+    assert auth.lockout_remaining("login:198.51.100.1", "login:internet") > 3000
+    assert auth.lockout_remaining("login:10.40.2.5") == 0
+    auth.clear_failed_attempts("login:internet")
+
+    # Session cookie is Secure on https requests only
+    https = TestClient(app, base_url="https://testserver")
+    r = https.post("/login", data={"pin": "2468", "next": "/parent"}, follow_redirects=False)
+    assert "secure" in r.headers["set-cookie"].lower()
+    r = TestClient(app).post("/login", data={"pin": "2468", "next": "/parent"}, follow_redirects=False)
+    assert "secure" not in r.headers["set-cookie"].lower()

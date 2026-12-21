@@ -41,7 +41,7 @@
       <a href="/reading">Reading</a>
       {% if is_parent %}
         <a href="/parent" class="nav-admin">Parent</a>
-        <a href="/logout" class="nav-logout">Log out</a>
+        <form method="post" action="/logout" class="nav-logout-form"><button type="submit" class="nav-logout">Log out</button></form>
       {% else %}
         <a href="/login" class="nav-admin">Parent</a>
       {% endif %}

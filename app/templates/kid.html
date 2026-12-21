@@ -105,11 +105,13 @@
           <option value="{{ r.id }}"{% if goal and goal.reward.id == r.id %} selected{% endif %}>{{ r.emoji }} {{ r.name }} — {{ r.cost }} pts</option>
         {% endfor %}
       </select>
+      {% if kid_pin_required %}<input type="password" name="kid_pin" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="Your PIN" aria-label="Your PIN" class="goal-pin" required>{% endif %}
       <button type="submit" class="btn btn-small">{% if goal %}Change goal{% else %}Set goal{% endif %}</button>
     </form>
     {% if goal %}
       <form method="post" action="/kid/{{ kid.id }}/goal" class="inline-form">
         <input type="hidden" name="reward_id" value="0">
+        {% if kid_pin_required %}<input type="password" name="kid_pin" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="Your PIN" aria-label="Your PIN" class="goal-pin" required>{% endif %}
         <button type="submit" class="btn btn-small btn-ghost">Clear goal</button>
       </form>
     {% endif %}

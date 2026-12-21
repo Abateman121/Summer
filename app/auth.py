@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import logging
 import os
 import secrets
@@ -20,6 +21,11 @@ from fastapi import Request
 
 SESSION_KEY = "parent_authenticated"
 ADMIN_SESSION_KEY = "admin_user_id"
+ADMIN_STAMP_KEY = "admin_stamp"
+# Bumped by "Log out all devices" (GlobalSetting, loaded at startup) so every
+# existing parent and admin session stops working at once.
+SESSION_EPOCH_SETTING = "session_epoch"
+_session_epoch = "0"
 SESSION_MAX_AGE_SECONDS = int(timedelta(days=7).total_seconds())
 
 _INSECURE_SECRET = "dev-only-insecure-secret"
@@ -60,8 +66,35 @@ def require_https() -> bool:
     return os.environ.get("FORCE_HTTPS", "false").lower() in ("true", "1", "yes")
 
 
+def set_session_epoch(value: str) -> None:
+    global _session_epoch
+    _session_epoch = value or "0"
+
+
+def _stamp(*parts: str) -> str:
+    """HMAC of `parts` with the session secret and the current epoch.
+
+    Sessions are signed cookies, so the server can't delete one. Instead the
+    session holds a stamp of what it was issued for (the parent PIN, an
+    admin's password hash): when the PIN or password changes, or the parent
+    logs out every device, the expected stamp changes and old cookies (even
+    copied ones) stop working.
+    """
+    msg = "\x00".join((_session_epoch, *parts)).encode("utf-8")
+    return hmac.new(session_secret().encode("utf-8"), msg, hashlib.sha256).hexdigest()[:32]
+
+
+def parent_stamp() -> str:
+    return _stamp("parent", parent_pin())
+
+
+def admin_stamp(admin_id: int, password_hash: str) -> str:
+    return _stamp("admin", str(admin_id), password_hash)
+
+
 def is_authenticated(request: Request) -> bool:
-    return bool(request.session.get(SESSION_KEY))
+    given = request.session.get(SESSION_KEY)
+    return isinstance(given, str) and hmac.compare_digest(given, parent_stamp())
 
 
 # ---------------------------------------------------------------------------
@@ -74,8 +107,19 @@ def is_authenticated(request: Request) -> bool:
 # request.state, which is per request) so it really persists between
 # attempts. Per-process: fine for the single uvicorn process this app runs
 # as; it resets on restart, which is acceptable for a brute-force deterrent.
+#
+# Behind a reverse proxy the client IP is only real when uvicorn trusts the
+# proxy's X-Forwarded-For (FORWARDED_ALLOW_IPS=<proxy ip>); otherwise every
+# visitor shares the proxy's IP and one key.
+#
+# "<prefix>:internet" keys (see `lock_keys`) count failures from every
+# non-private address together, with a bigger budget and a longer window,
+# so many IPs can't brute-force a short PIN 5 tries at a time. LAN clients
+# never use them, so an attack from outside can't lock the family out at home.
 _MAX_ATTEMPTS = 5
 _LOCKOUT_SECONDS = 300  # 5 minutes
+_INTERNET_MAX_ATTEMPTS = 20
+_INTERNET_LOCKOUT_SECONDS = 3600  # 1 hour
 _attempts: dict[str, tuple[int, float]] = {}
 _attempts_lock = threading.Lock()
 
@@ -84,39 +128,72 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def lockout_remaining(key: str) -> int:
-    """Seconds left on this key's lockout, or 0 if it may try again."""
-    now = time.time()
-    with _attempts_lock:
-        count, first_failure = _attempts.get(key, (0, 0.0))
-        if count and now - first_failure > _LOCKOUT_SECONDS:
-            # Window expired; forget it
-            _attempts.pop(key, None)
-            return 0
-    if count >= _MAX_ATTEMPTS:
-        return max(1, int(_LOCKOUT_SECONDS - (now - first_failure)))
-    return 0
+def is_internet_ip(ip: str) -> bool:
+    """True for a public address (not LAN, loopback, Docker or Tailscale)."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return addr.is_global and addr not in ipaddress.ip_network("100.64.0.0/10")
 
 
-def record_failed_attempt(key: str) -> None:
-    """Count a wrong PIN/password for this key (call after a failed check)."""
+def lock_keys(request: Request, prefix: str) -> list[str]:
+    """The lockout keys a login attempt counts against: its IP, plus the
+    shared internet budget when it comes from a public address."""
+    ip = client_ip(request)
+    keys = [f"{prefix}:{ip}"]
+    if is_internet_ip(ip):
+        keys.append(f"{prefix}:internet")
+    return keys
+
+
+def _limits(key: str) -> tuple[int, int]:
+    if key.endswith(":internet"):
+        return _INTERNET_MAX_ATTEMPTS, _INTERNET_LOCKOUT_SECONDS
+    return _MAX_ATTEMPTS, _LOCKOUT_SECONDS
+
+
+def lockout_remaining(*keys: str) -> int:
+    """Seconds left on the longest lockout among `keys`, or 0 if it may try again."""
     now = time.time()
-    with _attempts_lock:
-        # Drop expired entries so the dict can't grow without bound
-        for k in [k for k, (_, t) in _attempts.items() if now - t > _LOCKOUT_SECONDS]:
-            del _attempts[k]
-        count, first_failure = _attempts.get(key, (0, now))
-        count += 1
-        _attempts[key] = (count, first_failure)
-    if count == _MAX_ATTEMPTS:
-        logging.getLogger("summer").warning(
-            "Attempts locked out for %s after %d failures (%d seconds).",
-            key, count, _LOCKOUT_SECONDS,
-        )
+    longest = 0
+    for key in keys:
+        max_attempts, window = _limits(key)
+        with _attempts_lock:
+            count, first_failure = _attempts.get(key, (0, 0.0))
+            if count and now - first_failure > window:
+                # Window expired; forget it
+                _attempts.pop(key, None)
+                continue
+        if count >= max_attempts:
+            longest = max(longest, max(1, int(window - (now - first_failure))))
+    return longest
+
+
+def record_failed_attempt(*keys: str) -> None:
+    """Count a wrong PIN/password for these keys (call after a failed check)."""
+    now = time.time()
+    for key in keys:
+        max_attempts, window = _limits(key)
+        with _attempts_lock:
+            # Drop expired entries so the dict can't grow without bound
+            for k in [k for k, (_, t) in _attempts.items() if now - t > _limits(k)[1]]:
+                del _attempts[k]
+            count, first_failure = _attempts.get(key, (0, now))
+            count += 1
+            _attempts[key] = (count, first_failure)
+        if count == max_attempts:
+            logging.getLogger("summer").warning(
+                "Attempts locked out for %s after %d failures (%d seconds).",
+                key, count, window,
+            )
 
 
 def clear_failed_attempts(key: str) -> None:
-    """Forget failures for this key (call after a correct PIN)."""
+    """Forget failures for this key (call after a correct PIN).
+
+    Only pass the per-IP key: the shared internet budget must not be reset
+    by one successful login."""
     with _attempts_lock:
         _attempts.pop(key, None)
 

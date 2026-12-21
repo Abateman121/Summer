@@ -14,6 +14,7 @@ the LAN can't claim the admin account.
 """
 from __future__ import annotations
 
+import hmac
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
@@ -26,6 +27,8 @@ from sqlalchemy.orm import Session
 from app import models, notify
 from app.auth import (
     ADMIN_SESSION_KEY,
+    ADMIN_STAMP_KEY,
+    admin_stamp,
     clear_failed_attempts,
     client_ip,
     generate_api_key,
@@ -33,6 +36,7 @@ from app.auth import (
     hash_api_key,
     hash_password,
     is_authenticated,
+    lock_keys,
     lockout_remaining,
     record_failed_attempt,
     verify_secret,
@@ -86,8 +90,12 @@ def current_admin(request: Request, db: Session = Depends(get_db)) -> models.Adm
     """Dependency: the logged-in admin, or a redirect to /admin/login."""
     admin_id = request.session.get(ADMIN_SESSION_KEY)
     admin = db.get(models.AdminUser, admin_id) if admin_id else None
-    if admin is None or not admin.is_active:
+    stamp = request.session.get(ADMIN_STAMP_KEY)
+    if (admin is None or not admin.is_active or not isinstance(stamp, str)
+            or not hmac.compare_digest(stamp, admin_stamp(admin.id, admin.password_hash))):
+        # Unknown admin, or the password changed / "log out all devices" since sign-in
         request.session.pop(ADMIN_SESSION_KEY, None)
+        request.session.pop(ADMIN_STAMP_KEY, None)
         raise HTTPException(status_code=status.HTTP_303_SEE_OTHER, headers={"Location": "/admin/login"})
     return admin
 
@@ -126,6 +134,7 @@ def setup_admin_submit(
     admin = create_admin(db, email, password)
     request.app.state.admin_setup_needed = False
     request.session[ADMIN_SESSION_KEY] = admin.id
+    request.session[ADMIN_STAMP_KEY] = admin_stamp(admin.id, admin.password_hash)
     return redirect("/admin", msg="Admin account created. You're signed in.")
 
 
@@ -148,24 +157,26 @@ def admin_login_submit(
     password: Annotated[str, Form()],
     db: Session = Depends(get_db),
 ):
-    key = f"admin:{client_ip(request)}"
-    wait = lockout_remaining(key)
+    keys = lock_keys(request, "admin")
+    wait = lockout_remaining(*keys)
     if wait:
         return redirect("/admin/login", error=f"Too many failed sign-ins. Try again in {wait // 60 + 1} min.")
     admin = find_admin(db, email)
     if admin is None or not admin.is_active or not verify_secret(password, admin.password_hash):
-        record_failed_attempt(key)
+        record_failed_attempt(*keys)
         return redirect("/admin/login", error="Wrong email or password.")
-    clear_failed_attempts(key)
+    clear_failed_attempts(keys[0])
     admin.last_login_at = _utcnow()
     db.commit()
     request.session[ADMIN_SESSION_KEY] = admin.id
+    request.session[ADMIN_STAMP_KEY] = admin_stamp(admin.id, admin.password_hash)
     return redirect("/admin", msg="Signed in.")
 
 
-@router.get("/admin/logout")
+@router.post("/admin/logout")
 def admin_logout(request: Request):
     request.session.pop(ADMIN_SESSION_KEY, None)
+    request.session.pop(ADMIN_STAMP_KEY, None)
     return redirect("/", msg="Signed out of admin.")
 
 
@@ -423,6 +434,7 @@ def admin_digest_now(admin: models.AdminUser = Depends(current_admin)):  # noqa:
 
 @router.post("/admin/password")
 def admin_change_password(
+    request: Request,
     current: Annotated[str, Form()],
     password: Annotated[str, Form()],
     confirm: Annotated[str, Form()],
@@ -436,7 +448,9 @@ def admin_change_password(
         return redirect("/admin", error=problem)
     admin.password_hash = hash_password(password)
     db.commit()
-    return redirect("/admin", msg="Password changed.")
+    # Other devices signed in as this admin are signed out; this one stays in.
+    request.session[ADMIN_STAMP_KEY] = admin_stamp(admin.id, admin.password_hash)
+    return redirect("/admin", msg="Password changed. Other devices were signed out.")
 
 
 @router.post("/admin/admins/add")

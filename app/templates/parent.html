@@ -242,4 +242,12 @@
   <p class="muted small">The database copy can replace <code>choremeleon.db</code> to restore. Admin logins and email/Pushover passwords are left out of it.</p>
 </section>
 
+<section class="card">
+  <h2 class="section-title">🔒 Sessions</h2>
+  <p class="muted small">Lost a phone, or think someone else got in? This logs out every parent and admin session on every device, including this one. Changing the parent PIN does the same for parent sessions.</p>
+  <form method="post" action="/parent/logout-everywhere" class="inline-form" data-confirm="Log out every device (including this one)?">
+    <button type="submit" class="btn btn-danger">Log out all devices</button>
+  </form>
+</section>
+
 {% endblock %}

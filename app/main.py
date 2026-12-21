@@ -17,6 +17,7 @@ import io
 import logging
 import os
 import re
+import secrets
 import sqlite3
 import tempfile
 import zipfile
@@ -35,6 +36,7 @@ from fastapi.responses import (
     RedirectResponse,
     Response,
 )
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -45,21 +47,24 @@ from starlette.middleware.sessions import SessionMiddleware
 from app import achievements, admin, models, notify, payday, reading, required
 from app import badges as badge_awards
 from app.auth import (
+    SESSION_EPOCH_SETTING,
     SESSION_KEY,
     api_key_from_request,
     clear_failed_attempts,
-    client_ip,
     generate_api_key,
     hash_api_key,
     hash_secret,
     is_authenticated,
+    lock_keys,
     lockout_remaining,
     parent_pin,
+    parent_stamp,
     pin_matches,
     record_failed_attempt,
     require_https,
     require_kid_pin,
     session_secret,
+    set_session_epoch,
     valid_kid_pin,
     verify_secret,
 )
@@ -84,6 +89,7 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         seed_if_empty(db)
+        set_session_epoch(notify.get_setting(db, SESSION_EPOCH_SETTING))
         badge_awards.sync_all(db)  # first start of v0.11.0 sets the badge fresh-start date
         no_admin = admin.admin_count(db) == 0
         notify.prune_email_log(db)
@@ -104,7 +110,41 @@ async def lifespan(app: FastAPI):
 # 1. App setup
 # ---------------------------------------------------------------------------
 
-app = FastAPI(title="Choremeleon", version=APP_VERSION, lifespan=lifespan)
+# The API docs are only for a logged-in parent (see /docs below), not public.
+app = FastAPI(title="Choremeleon", version=APP_VERSION, lifespan=lifespan,
+              docs_url=None, redoc_url=None, openapi_url=None)
+
+_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+}
+# Pages may only be framed by the app itself (clickjacking); /embed/* are
+# read-only cards made for dashboards (Homepage), so they may be framed anywhere.
+_NO_FRAMING = {
+    "X-Frame-Options": "SAMEORIGIN",
+    "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+}
+_EMBED_CSP = "object-src 'none'; base-uri 'self'"
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    for name, value in _SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    if request.url.path.startswith("/embed/"):
+        response.headers.setdefault("Content-Security-Policy", _EMBED_CSP)
+    else:
+        for name, value in _NO_FRAMING.items():
+            response.headers.setdefault(name, value)
+    return response
+
+
+@app.exception_handler(OverflowError)
+async def _overflow_is_not_found(request: Request, exc: OverflowError):  # noqa: ARG001
+    """An ID too big for SQLite (e.g. /kid/99999999999999999999) is simply unknown."""
+    return PlainTextResponse("Not found", status_code=status.HTTP_404_NOT_FOUND)
 
 
 @app.middleware("http")
@@ -142,9 +182,40 @@ def _redirect_as_json(location: str) -> JSONResponse:
     )
 
 
-# SessionMiddleware signs the cookie using SESSION_SECRET. Added last so it
-# runs first (outermost) and the setup gate can read the session.
-# FORCE_HTTPS=true enables secure/HTTPS-only cookies when behind a proxy.
+class SecureCookieOnHttps:
+    """Mark the session cookie Secure whenever the request came in over HTTPS.
+
+    With FORWARDED_ALLOW_IPS set to the reverse proxy, uvicorn takes the
+    scheme from its X-Forwarded-Proto, so visitors on the public https URL
+    get a Secure cookie while LAN devices on plain http (the kids' tablet)
+    keep working. FORCE_HTTPS=true still makes it Secure everywhere.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("scheme") != "https":
+            return await self.app(scope, receive, send)
+
+        async def send_secure(message):
+            if message["type"] == "http.response.start":
+                headers = []
+                for name, value in message.get("headers", []):
+                    if name.lower() == b"set-cookie" and value.startswith(b"session=") \
+                            and b"; secure" not in value.lower():
+                        value += b"; secure"
+                    headers.append((name, value))
+                message["headers"] = headers
+            await send(message)
+
+        return await self.app(scope, receive, send_secure)
+
+
+# SessionMiddleware signs the cookie using SESSION_SECRET. Added after the
+# @app.middleware functions so it runs before them (outer) and the setup
+# gate can read the session. FORCE_HTTPS=true makes the cookie Secure even
+# on plain http; SecureCookieOnHttps (outermost) does it for https requests.
 app.add_middleware(
     SessionMiddleware,
     secret_key=session_secret(),
@@ -152,6 +223,7 @@ app.add_middleware(
     same_site="lax",
     https_only=require_https(),
 )
+app.add_middleware(SecureCookieOnHttps)
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.include_router(admin.router)
@@ -650,15 +722,19 @@ def kid_detail(kid_id: int, request: Request, db: Session = Depends(get_db)) -> 
 def kid_set_goal(
     kid_id: int,
     reward_id: Annotated[int, Form()] = 0,
+    kid_pin: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
     """Kid-facing: pin a reward as the savings goal (0 clears it).
 
-    No PIN: a goal changes nothing but the kid's own progress bar.
+    Needs the kid's PIN when KID_PIN_REQUIRED is on, like every other kid action.
     """
     kid = db.get(models.Kid, kid_id)
     if kid is None:
         return _redirect("/", error="Unknown kid.")
+    pin_error = _kid_pin_error(kid, kid_pin)
+    if pin_error:
+        return _redirect(f"/kid/{kid_id}", error=pin_error)
     if reward_id:
         reward = db.get(models.Reward, reward_id)
         if reward is None or not reward.is_active:
@@ -761,22 +837,23 @@ def login_submit(
     pin: Annotated[str, Form()],
     next: Annotated[str, Form()] = "/parent",  # noqa: A002 - form field name
 ) -> RedirectResponse:
-    key = f"login:{client_ip(request)}"
-    wait = lockout_remaining(key)
+    keys = lock_keys(request, "login")
+    wait = lockout_remaining(*keys)
     if wait:
         return _redirect("/login", error=f"Too many wrong PINs. Try again in {wait // 60 + 1} min.")
 
     if not pin_matches(pin, parent_pin()):
-        record_failed_attempt(key)
+        record_failed_attempt(*keys)
         return _redirect("/login", error="Wrong PIN — try again.")
 
-    clear_failed_attempts(key)
-    request.session[SESSION_KEY] = True
+    clear_failed_attempts(keys[0])
+    request.session[SESSION_KEY] = parent_stamp()
     return _redirect(_safe_next(next), msg="Welcome back, parent!")
 
 
-@app.get("/logout")
+@app.post("/logout")
 def logout(request: Request) -> RedirectResponse:
+    """POST only, so another site can't log the parent out with a link."""
     request.session.pop(SESSION_KEY, None)
     return _redirect("/", msg="Logged out.")
 
@@ -839,6 +916,30 @@ def _require_parent_or_redirect(request: Request, db: Session = Depends(get_db))
         status_code=status.HTTP_303_SEE_OTHER,
         headers={"Location": "/login"},
     )
+
+
+@app.get("/openapi.json", include_in_schema=False, dependencies=[Depends(_require_parent_or_redirect)])
+def openapi_schema() -> JSONResponse:
+    """API schema, for a logged-in parent (or a full-access key) only."""
+    return JSONResponse(app.openapi())
+
+
+@app.get("/docs", include_in_schema=False, dependencies=[Depends(_require_parent_or_redirect)])
+def api_docs() -> HTMLResponse:
+    """Interactive API docs, for a logged-in parent only."""
+    return get_swagger_ui_html(openapi_url="/openapi.json", title="Choremeleon API")
+
+
+@app.post("/parent/logout-everywhere", dependencies=[Depends(_require_parent_or_redirect)])
+def logout_everywhere(request: Request, db: Session = Depends(get_db)) -> RedirectResponse:
+    """Invalidate every parent and admin session (e.g. a lost phone or a
+    copied cookie); this device has to log in again too."""
+    epoch = secrets.token_hex(8)
+    notify.set_setting(db, SESSION_EPOCH_SETTING, epoch)
+    db.commit()
+    set_session_epoch(epoch)
+    request.session.clear()
+    return _redirect("/login", msg="Logged out on every device. Enter the PIN to log back in.")
 
 
 @app.get("/parent", response_class=HTMLResponse, dependencies=[Depends(_require_parent_or_redirect)])
