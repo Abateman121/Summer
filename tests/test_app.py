@@ -735,3 +735,28 @@ def test_security_hardening(client):
     assert "secure" in r.headers["set-cookie"].lower()
     r = TestClient(app).post("/login", data={"pin": "2468", "next": "/parent"}, follow_redirects=False)
     assert "secure" not in r.headers["set-cookie"].lower()
+
+
+def test_must_dos_done_alerts_parent_once(client, monkeypatch):
+    from datetime import datetime
+
+    from app import notify
+
+    sent = []
+    monkeypatch.setattr(notify, "alert_must_dos_done", lambda *a: sent.append(a))
+    with _db() as db:
+        kid = models.Kid(name="Ticker")
+        db.add(kid)
+        db.flush()
+        a = models.RequiredChore(kid_id=kid.id, name="Bed", emoji="🛏️", days="0123456", created_at=datetime(2000, 1, 1))
+        b = models.RequiredChore(kid_id=kid.id, name="Teeth", emoji="🪥", days="0123456", created_at=datetime(2000, 1, 1))
+        db.add_all([a, b])
+        db.commit()
+        kid_id, a_id, b_id = kid.id, a.id, b.id
+
+    client.post(f"/kid/{kid_id}/must-do", data={"required_ids": [a_id]})
+    assert sent == []  # one left: no alert yet
+    client.post(f"/kid/{kid_id}/must-do", data={"required_ids": [b_id]})
+    assert len(sent) == 1 and sent[0][0] == "Ticker" and sent[0][1] == ["🛏️ Bed", "🪥 Teeth"]
+    client.post(f"/kid/{kid_id}/must-do", data={"required_ids": [b_id]})  # already ticked
+    assert len(sent) == 1

@@ -240,6 +240,22 @@ def alert_new_request(kid_name: str, what: str, kind: str, base_url: str = "") -
     )
 
 
+def alert_must_dos_done(kid_name: str, done: list[str], base_url: str = "") -> None:
+    """Background task: a kid just ticked the last of today's must-dos."""
+    db = SessionLocal()
+    try:
+        if not get_bool(db, "alerts_enabled") or not get_bool(db, "pushover_enabled"):
+            return
+        link = (get_setting(db, "app_base_url") or base_url).rstrip("/")
+    finally:
+        db.close()
+    send_pushover(
+        f"Choremeleon: {kid_name} finished today's must-dos ({len(done)}/{len(done)})",
+        "\n".join(f"✅ {name}" for name in done),
+        url=f"{link}/parent/must-dos" if link else "",
+    )
+
+
 def alert_quiz_flag(
     kid_name: str, book: str, prompt: str, reason: str, note: str, flag_id: int, base_url: str = ""
 ) -> None:

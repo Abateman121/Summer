@@ -16,14 +16,14 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app import achievements, models, payday
+from app import achievements, models, notify, payday
 from app.database import get_db
-from app.web import redirect, render, templates
+from app.web import base_url, redirect, render, templates
 
 router = APIRouter()
 parent_router = APIRouter()
@@ -144,6 +144,7 @@ def _after_ticks(db: Session, kid: models.Kid) -> str:
 def kid_tick_must_dos(
     kid_id: int,
     request: Request,
+    background: BackgroundTasks,
     required_ids: Annotated[list[int], Form()] = [],  # noqa: B006 - FastAPI form list
     kid_pin: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
@@ -171,6 +172,10 @@ def kid_tick_must_dos(
         return redirect(back, error="Those must-dos were already ticked.")
     done_msg = _after_ticks(db, kid)
     left = still_to_do(db, kid.id)
+    if not left:
+        # The kid just finished the day: one alert for the parent (none for parent ticks)
+        done = [f"{c.emoji} {c.name}" for c, _ in todays_list(db, kid.id)]
+        background.add_task(notify.alert_must_dos_done, kid.name, done, base_url(request))
     if done_msg:
         return redirect(back, msg=done_msg)
     return redirect(back, msg=f"👍 Nice! {len(left)} must-do{'s' if len(left) != 1 else ''} left today.")
