@@ -22,7 +22,7 @@ import tempfile
 import zipfile
 from collections import defaultdict
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Optional
 from urllib.parse import parse_qs, urlsplit
 
@@ -283,12 +283,13 @@ def _kid_balance(db: Session, kid_id: int) -> int:
     return _kid_balances(db, kid_id).get(kid_id, 0)
 
 
-def _weekly_totals(db: Session) -> dict[str, dict[int, int]]:
-    """This week's (Mon-Sun, local) approved earned / spent and deductions per kid.
+def _weekly_totals(db: Session, day: date | None = None) -> dict[str, dict[int, int]]:
+    """The week's (Mon-Sun, local; this week unless `day` falls in another)
+    approved earned / spent and deductions per kid.
 
     `deducted` values are negative or zero.
     """
-    start, end = achievements.week_bounds()
+    start, end = achievements.week_bounds(day)
     C, R, D = models.ChoreCompletion, models.RewardRedemption, models.Deduction
     return {
         "earned": _sum_by_kid(
@@ -357,6 +358,37 @@ def _all_time_leaderboard(db: Session) -> list[dict]:
             "points": points,
             "balance": balances.get(kid.id, 0),
             "goal": _goal_progress(kid, balances.get(kid.id, 0)),
+            "rank": rank,
+            "medal": medal,
+        }
+        for kid, points, rank, medal in _rank_kids(kids, lambda k: earned.get(k, 0) + deducted.get(k, 0))
+    ]
+
+
+def _week_results(db: Session, week: date) -> list[dict]:
+    """A finished (or the current) week's board for the parent History page:
+    the same ranking as the home leaderboard, plus that week's weekly
+    badges and Payday result per kid."""
+    kids = db.execute(select(models.Kid).order_by(models.Kid.name)).scalars().all()
+    totals = _weekly_totals(db, week)
+    earned, spent, deducted = totals["earned"], totals["spent"], totals["deducted"]
+    badges: dict[int, list[dict]] = defaultdict(list)
+    for b in db.execute(select(models.KidBadge).where(models.KidBadge.period == week.isoformat())).scalars():
+        spec = achievements.BADGES_BY_KEY.get(b.badge_key)
+        if spec:
+            badges[b.kid_id].append(spec)
+    paydays = {
+        p.kid_id: p for p in db.execute(select(models.PaydayWeek).where(models.PaydayWeek.week == week)).scalars()
+    }
+    return [
+        {
+            "kid": kid,
+            "points": points,
+            "earned": earned.get(kid.id, 0),
+            "spent": spent.get(kid.id, 0),
+            "deducted": deducted.get(kid.id, 0),
+            "badges": badges.get(kid.id, []),
+            "payday": paydays.get(kid.id),
             "rank": rank,
             "medal": medal,
         }
@@ -1515,7 +1547,13 @@ def parent_adjust_completion(
 
 
 @app.get("/parent/history", response_class=HTMLResponse, dependencies=[Depends(_require_parent_or_redirect)])
-def parent_history(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
+def parent_history(request: Request, week: str = "", db: Session = Depends(get_db)) -> HTMLResponse:
+    this_week = achievements.start_of_week()
+    try:
+        shown = achievements.start_of_week(date.fromisoformat(week)) if week else this_week - timedelta(days=7)
+    except ValueError:
+        shown = this_week - timedelta(days=7)
+    shown = min(shown, this_week)
     completions = db.execute(
         select(models.ChoreCompletion)
         .options(selectinload(models.ChoreCompletion.chore))
@@ -1539,6 +1577,11 @@ def parent_history(request: Request, db: Session = Depends(get_db)) -> HTMLRespo
         redemptions=redemptions,
         deductions=deductions,
         kids=kids,
+        week_results=_week_results(db, shown),
+        week_shown=shown,
+        week_is_current=shown == this_week,
+        week_prev=shown - timedelta(days=7),
+        week_next=shown + timedelta(days=7) if shown < this_week else None,
     )
 
 

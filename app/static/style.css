@@ -1482,3 +1482,13 @@ h1 { color: var(--text); }
 .payday-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 12px; }
 .payday-row .inline-form { display: flex; align-items: center; gap: 8px; }
 .section-subtitle { font-size: 1rem; margin: 14px 0 6px; }
+
+/* Parent History: weekly results (v0.13.1) */
+.week-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.week-results td:first-child { font-size: 1.2rem; text-align: center; width: 2.5rem; }

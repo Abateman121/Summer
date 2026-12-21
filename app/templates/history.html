@@ -19,6 +19,35 @@
   </nav>
 </header>
 
+<section class="card" id="weekly-results">
+  <h2 class="section-title">🏆 Weekly results</h2>
+  <nav class="week-nav">
+    <a href="/parent/history?week={{ week_prev.isoformat() }}#weekly-results" class="btn btn-small btn-ghost">← Older</a>
+    <strong>{% if week_is_current %}This week so far{% else %}Week of {{ week_shown.strftime('%a %b %-d') }}{% endif %}</strong>
+    {% if week_next %}<a href="/parent/history?week={{ week_next.isoformat() }}#weekly-results" class="btn btn-small btn-ghost">Newer →</a>{% else %}<span></span>{% endif %}
+  </nav>
+  <table class="history-table week-results">
+    <thead>
+      <tr><th></th><th>Kid</th><th>Score</th><th>Earned</th><th>Redeemed</th><th>Deducted</th><th>Badges</th><th>Payday</th></tr>
+    </thead>
+    <tbody>
+      {% for r in week_results %}
+        <tr>
+          <td>{{ r.medal or r.rank }}</td>
+          <td>{{ r.kid.avatar_emoji }} {{ r.kid.name }}</td>
+          <td><strong>{{ '%+d' % r.points }}</strong></td>
+          <td>+{{ r.earned }}</td>
+          <td>{{ '−%d' % r.spent if r.spent else '0' }}</td>
+          <td>{{ r.deducted if r.deducted else '0' }}</td>
+          <td>{% for b in r.badges %}<span title="{{ b.description }}">{{ b.emoji }} {{ b.name }}</span>{% if not loop.last %}<br>{% endif %}{% else %}<span class="muted">—</span>{% endfor %}</td>
+          <td>{% if r.payday %}{% if r.payday.earned %}<span class="payday-yes">✅ {{ r.payday.amount }}{% if r.payday.paid_at %} paid{% endif %}</span>{% else %}<span class="payday-no">❌ missed</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted small">Score ranks like the home leaderboard: points earned that week plus deductions (redeeming doesn't lower it). Champion of the Week goes to whoever earned the most chore and quiz points Monday to Sunday.</p>
+</section>
+
 <section class="card">
   <h2 class="section-title">✅ Chore Completions</h2>
   {% if completions %}

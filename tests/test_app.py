@@ -651,3 +651,32 @@ def test_payday_settles_weeks_and_marks_paid(client):
     # Kids without an amount have no Payday
     with _db() as db:
         assert payday.kid_progress(db, models.Kid(name="x")) is None
+
+
+def test_parent_history_shows_weekly_results(client):
+    from datetime import timedelta
+
+    from app import achievements
+
+    last_monday = achievements.start_of_week() - timedelta(days=7)
+    start, _ = achievements.week_bounds(last_monday)
+    with _db() as db:
+        kid = models.Kid(name="Weekwinner")
+        db.add(kid)
+        db.flush()
+        chore = db.execute(select(models.Chore)).scalars().first()
+        db.add(models.ChoreCompletion(kid_id=kid.id, chore_id=chore.id, points_earned=777,
+                                      completed_at=(start + timedelta(days=2)).replace(tzinfo=None),
+                                      status=models.STATUS_APPROVED))
+        db.add(models.KidBadge(kid_id=kid.id, badge_key="champion_of_week", period=last_monday.isoformat(),
+                               earned_at=start.replace(tzinfo=None), points=10))
+        db.commit()
+
+    client.post("/login", data={"pin": "2468", "next": "/parent"})
+    page = client.get("/parent/history").text  # defaults to last week
+    assert "Weekly results" in page and f"Week of {last_monday:%a %b %-d}" in page
+    assert "<strong>+777</strong>" in page and "🥇 Champion of the Week" in page
+    this_week = client.get(f"/parent/history?week={achievements.start_of_week().isoformat()}").text
+    assert "This week so far" in this_week and "<strong>+777</strong>" not in this_week and "Newer" not in this_week
+    assert client.get("/parent/history?week=garbage").status_code == 200
+    assert "Weekly results" not in client.get("/").text  # parents only
