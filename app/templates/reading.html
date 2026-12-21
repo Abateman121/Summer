@@ -28,6 +28,11 @@
       <button type="button" class="chip" data-level="{{ band }}">Level {{ band }}</button>
     {% endfor %}
   </div>
+  <div class="shelf-chips" role="group" aria-label="Fiction or nonfiction">
+    <button type="button" class="chip selected" data-kind="">Fiction + nonfiction</button>
+    <button type="button" class="chip" data-kind="fiction">🐉 Fiction</button>
+    <button type="button" class="chip" data-kind="nonfiction">🔬 Nonfiction</button>
+  </div>
   <div class="shelf-view" role="group" aria-label="View">
     <button type="button" class="chip selected" data-view="covers">🖼️ All books</button>
     <button type="button" class="chip" data-view="series">📖 By series</button>
@@ -41,6 +46,7 @@
     <a class="book" href="/reading/book/{{ b.id }}"
        data-search="{{ (b.title ~ ' ' ~ b.authors ~ ' ' ~ b.series)|lower }}"
        data-level="{{ level_band(b.ar_level) }}"
+       data-kind="{{ 'nonfiction' if b.calibre_id in nonfiction else 'fiction' }}"
        data-series="{{ b.series }}"
        data-sidx="{{ b.series_index if b.series_index is not none else '' }}">
       <span class="book-cover">
@@ -70,5 +76,5 @@
 </section>
 {% endif %}
 
-<script src="/static/reading.js" defer></script>
+<script src="/static/reading.js?v={{ app_version }}" defer></script>
 {% endblock %}

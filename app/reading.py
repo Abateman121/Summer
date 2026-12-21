@@ -290,6 +290,7 @@ def reading_home(request: Request, db: Session = Depends(get_db)) -> HTMLRespons
         best=best,
         bands=bands,
         level_band=_level_band,
+        nonfiction={i for i, b in ereader.library().items() if b.get("nonfiction")},
         has_library=bool(ereader.library()),
     )
 

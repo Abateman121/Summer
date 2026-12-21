@@ -69,11 +69,12 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
 
 `library.json`: `{"books": [{"id": 1, "title": "…", "authors": "…", "series": null,
 "series_index": null, "ar_level": 3.2, "tags": ["Rose"], "format": "epub"}]}`
+Add `"nonfiction": true` to nonfiction books (the rest count as fiction in the filters).
 With `"format": "pdf"` the pages are shown exactly as printed (picture books, scans).
 
 ### Reading quizzes
 - **Reading tab** — a cover grid of every book with a quiz: search, AR
-  level chips and a "by series" view (series number order).
+  level chips (pick one or more), fiction/nonfiction and a "by series" view (series number order).
 - Kids tap their avatar and enter **their PIN** (always required for
   quizzes), then answer one question per screen. Unfinished quizzes resume.
 - Score, pass/fail and **time per quiz and per question** (measured on

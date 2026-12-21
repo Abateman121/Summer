@@ -1,4 +1,4 @@
-// Reading tab: search, AR level chips and the "by series" view. All
+// Reading tab: search, AR level and fiction/nonfiction chips and the "by series" view. All
 // filtering happens in the browser; the page already lists every book.
 (function () {
   var shelf = document.getElementById("shelf");
@@ -8,24 +8,32 @@
   var search = document.getElementById("shelf-search");
   var count = document.getElementById("shelf-count");
   var none = document.getElementById("shelf-none");
-  var level = "";
+  var chips = Array.prototype.slice.call(document.querySelectorAll(".chip[data-level]"));
+  var levels = []; // picked level chips; empty = all levels
+  var kind = ""; // "fiction", "nonfiction" or both
   var view = "covers";
 
   try {
-    level = sessionStorage.getItem("shelf-level") || "";
+    var saved = (sessionStorage.getItem("shelf-level") || "").split(",");
+    // Only levels this page has: the quiz list and My books share the setting.
+    levels = chips.map(function (c) { return c.dataset.level; })
+      .filter(function (l) { return l && saved.indexOf(l) !== -1; });
+    kind = sessionStorage.getItem("shelf-kind") || "";
     view = sessionStorage.getItem("shelf-view") || "covers";
   } catch (e) { /* storage may be unavailable */ }
 
   function save() {
     try {
-      sessionStorage.setItem("shelf-level", level);
+      sessionStorage.setItem("shelf-level", levels.join(","));
+      sessionStorage.setItem("shelf-kind", kind);
       sessionStorage.setItem("shelf-view", view);
     } catch (e) { /* ignore */ }
   }
 
   function matches(b) {
     var q = search.value.trim().toLowerCase();
-    if (level && b.dataset.level !== level) return false;
+    if (levels.length && levels.indexOf(b.dataset.level) === -1) return false;
+    if (kind && b.dataset.kind !== kind) return false;
     return !q || b.dataset.search.indexOf(q) !== -1;
   }
 
@@ -74,16 +82,32 @@
     }
     none.hidden = shown.length > 0;
     count.textContent = shown.length + (shown.length === 1 ? " book" : " books");
-    document.querySelectorAll("[data-level]").forEach(function (c) {
-      if (c.classList.contains("chip")) c.classList.toggle("selected", c.dataset.level === level);
+    chips.forEach(function (c) {
+      var on = c.dataset.level ? levels.indexOf(c.dataset.level) !== -1 : !levels.length;
+      c.classList.toggle("selected", on);
+      c.setAttribute("aria-pressed", on);
+    });
+    document.querySelectorAll(".chip[data-kind]").forEach(function (c) {
+      c.classList.toggle("selected", c.dataset.kind === kind);
+      c.setAttribute("aria-pressed", c.dataset.kind === kind);
     });
     document.querySelectorAll("[data-view]").forEach(function (c) {
       c.classList.toggle("selected", c.dataset.view === view);
     });
   }
 
-  document.querySelectorAll(".chip[data-level]").forEach(function (c) {
-    c.addEventListener("click", function () { level = c.dataset.level; save(); update(); });
+  chips.forEach(function (c) {
+    c.addEventListener("click", function () {
+      var l = c.dataset.level, at = levels.indexOf(l);
+      if (!l) levels = []; // "All levels"
+      else if (at === -1) levels.push(l);
+      else levels.splice(at, 1);
+      save();
+      update();
+    });
+  });
+  document.querySelectorAll(".chip[data-kind]").forEach(function (c) {
+    c.addEventListener("click", function () { kind = c.dataset.kind; save(); update(); });
   });
   document.querySelectorAll(".chip[data-view]").forEach(function (c) {
     c.addEventListener("click", function () { view = c.dataset.view; save(); update(); });
