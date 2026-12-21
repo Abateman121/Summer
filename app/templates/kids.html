@@ -116,6 +116,14 @@
                   </div>
                 </div>
               </fieldset>
+              <fieldset class="quiz-settings">
+                <legend>💵 Payday</legend>
+                <div class="form-row">
+                  <label for="kp-payday-{{ k.id }}">Weekly Payday for doing must-dos <span class="muted">(what you pay, e.g. $5; blank = no Payday)</span></label>
+                  <input type="text" name="payday_amount" id="kp-payday-{{ k.id }}" maxlength="32"
+                         value="{{ k.payday_amount or '' }}" placeholder="No Payday">
+                </div>
+              </fieldset>
               <div class="row-actions">
                 <button type="submit" class="btn btn-primary">Save</button>
               </div>

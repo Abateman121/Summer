@@ -41,6 +41,8 @@ class Kid(Base):
     # At most this many new quizzes per day or week ("day" / "week"); None = no limit.
     quiz_limit: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     quiz_limit_period: Mapped[str] = mapped_column(String(8), default="day", nullable=False)
+    # Payday (v0.13.0): what the parent pays for a week of must-dos (e.g. "$5"); blank = no Payday.
+    payday_amount: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
 
     goal_reward: Mapped["Reward | None"] = relationship(foreign_keys=[goal_reward_id])
@@ -510,3 +512,27 @@ class RequiredCheck(Base):
     day: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     checked_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
     by_parent: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
+class PaydayWeek(Base):
+    """Payday (v0.13.0): one settled week of must-dos for one kid.
+
+    Settled after the week ends (see app/payday.py). `earned` when at most
+    payday.ALLOWED_MISSES days had unfinished must-dos; the parent pays real
+    money and marks it paid.
+    """
+
+    __tablename__ = "payday_weeks"
+    __table_args__ = (UniqueConstraint("kid_id", "week"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kid_id: Mapped[int] = mapped_column(ForeignKey("kids.id", ondelete="CASCADE"), nullable=False, index=True)
+    week: Mapped[date] = mapped_column(Date, nullable=False)  # Monday
+    amount: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    days: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # days that had must-dos
+    missed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    earned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+
+    kid: Mapped[Kid] = relationship()

@@ -21,7 +21,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app import achievements, models
+from app import achievements, models, payday
 from app.database import get_db
 from app.web import redirect, render, templates
 
@@ -193,10 +193,12 @@ def parent_must_dos(request: Request, db: Session = Depends(get_db)) -> HTMLResp
         .order_by(models.RequiredChore.kid_id, models.RequiredChore.sort_order, models.RequiredChore.id)
     ).scalars().all()
     today_status = {k.id: todays_list(db, k.id) for k in kids}
+    payday_now = {k.id: payday.kid_progress(db, k) for k in kids}
     return render(
         request, "parent_must_dos.html",
         kids=kids, chores=chores, today_status=today_status, weekdays=WEEKDAYS,
         today_name=WEEKDAYS[today().weekday()],
+        payday_now=payday_now, payday_history=payday.history(db), payday_allowed=payday.ALLOWED_MISSES,
     )
 
 

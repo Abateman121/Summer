@@ -42,7 +42,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.background import BackgroundTask
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import achievements, admin, models, notify, reading, required
+from app import achievements, admin, models, notify, payday, reading, required
 from app import badges as badge_awards
 from app.auth import (
     SESSION_KEY,
@@ -604,6 +604,7 @@ def kid_detail(kid_id: int, request: Request, db: Session = Depends(get_db)) -> 
         streak=streak,
         badges=badges,
         must_dos=required.todays_list(db, kid.id),
+        payday_status=payday.kid_progress(db, kid),
         lifetime_earned=achievements.compute_lifetime_earned(completions),
         this_week=this_week,
         goal=_goal_progress(kid, balance),
@@ -1591,6 +1592,7 @@ def parent_kids_edit(
     quiz_multiplier: Annotated[str, Form()] = "1",
     quiz_limit: Annotated[str, Form()] = "",
     quiz_limit_period: Annotated[str, Form()] = "day",
+    payday_amount: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
     kid = db.get(models.Kid, kid_id)
@@ -1623,6 +1625,7 @@ def parent_kids_edit(
     kid.quiz_multiplier = multiplier
     kid.quiz_limit = limit
     kid.quiz_limit_period = "week" if quiz_limit_period == "week" else "day"
+    kid.payday_amount = payday_amount.strip()[:32] or None
     # Update PIN: clear if checkbox set, else set if provided, else keep
     if clear_pin == "yes":
         kid.pin = None
@@ -2323,3 +2326,4 @@ def pwa_manifest() -> JSONResponse:
 # every other parent route.
 app.include_router(reading.parent_router, dependencies=[Depends(_require_parent_or_redirect)])
 app.include_router(required.parent_router, dependencies=[Depends(_require_parent_or_redirect)])
+app.include_router(payday.parent_router, dependencies=[Depends(_require_parent_or_redirect)])

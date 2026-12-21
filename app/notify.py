@@ -370,12 +370,13 @@ class DigestScheduler:
 
 
 def badge_tick() -> None:
-    """Award due badges (weekly champions settle right after the week resets)."""
-    from app import badges  # local import: badges imports this module
+    """Award due badges and settle Payday (both right after the week resets)."""
+    from app import badges, payday  # local import: both import this module
 
     db = SessionLocal()
     try:
         badges.sync_all(db)
+        payday.settle(db)
     finally:
         db.close()
 

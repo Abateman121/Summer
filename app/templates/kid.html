@@ -56,6 +56,22 @@
 </section>
 {% endif %}
 
+{% if payday_status %}
+{% set p = payday_status %}
+<section class="card payday {{ 'payday-ok' if p.earned else 'payday-lost' }}">
+  <h2 class="section-title">💵 Payday: {{ p.amount }}</h2>
+  {% if p.starts %}
+    <p>Payday starts {{ p.starts.strftime('%A %b %-d') }}. Finish your must-dos every day to earn it on Sunday night.</p>
+  {% elif not p.earned %}
+    <p>Not this week: must-dos were left on {{ p.missed }} days (only {{ p.allowed }} allowed). A fresh week starts Monday!</p>
+  {% elif p.missed %}
+    <p>Still on track! You missed {{ p.missed }} day, which is all you're allowed. Finish your must-dos every day until Sunday.</p>
+  {% else %}
+    <p>On track! {{ p.days }} perfect day{{ 's' if p.days != 1 else '' }} so far. Keep doing your must-dos every day ({{ p.allowed }} missed day allowed) and Payday comes Sunday night.</p>
+  {% endif %}
+</section>
+{% endif %}
+
 <section class="card">
   <h2 class="section-title">📅 This week</h2>
   <div class="week-stats">

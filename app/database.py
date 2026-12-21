@@ -100,6 +100,8 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("kids", "quiz_limit_period", "VARCHAR(8) NOT NULL DEFAULT 'day'"),
     # must-do chores hold quiz points (v0.12.0)
     ("quiz_attempts", "points_held", "BOOLEAN NOT NULL DEFAULT 0"),
+    # Payday amount per kid (v0.13.0)
+    ("kids", "payday_amount", "VARCHAR(32)"),
 ]
 
 _ADDED_INDEXES: list[str] = [

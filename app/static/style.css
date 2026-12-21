@@ -1472,3 +1472,13 @@ h1 { color: var(--text); }
 .must-do-board-count.all-done { color: var(--success-dark); }
 .must-do-chip { cursor: default; }
 .must-do-chip.done { opacity: 0.55; text-decoration: line-through; }
+
+/* Payday (v0.13.0) */
+.payday { border-left: 6px solid var(--success); }
+.payday.payday-lost { border-left-color: var(--text-muted); }
+.payday-yes { color: var(--success-dark); font-weight: 700; }
+.payday-no { color: var(--text-muted); font-weight: 700; }
+.payday-due { color: var(--reward-dark); font-weight: 700; }
+.payday-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 12px; }
+.payday-row .inline-form { display: flex; align-items: center; gap: 8px; }
+.section-subtitle { font-size: 1rem; margin: 14px 0 6px; }

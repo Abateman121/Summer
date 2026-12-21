@@ -41,6 +41,48 @@
   {% endfor %}
 </section>
 
+<section class="card" id="payday">
+  <h2 class="section-title">💵 Payday</h2>
+  <p class="muted small">A weekly allowance you pay in real money (no points) when a kid finished their must-dos every day of the week, with {{ payday_allowed }} missed day allowed. Each week is settled at the Sunday-night reset and you get a Pushover alert. Set each kid's amount under <a href="/parent/kids">Kids</a> → edit → Payday.</p>
+  {% for k in kids %}
+    {% set p = payday_now[k.id] %}
+    <div class="must-do-today">
+      <strong>{{ k.avatar_emoji }} {{ k.name }}</strong>
+      {% if not p %}
+        <span class="muted small">no Payday set</span>
+      {% elif p.starts %}
+        <span class="muted small">{{ p.amount }} · starts {{ p.starts.strftime('%a %b %-d') }}</span>
+      {% else %}
+        <span class="small">{{ p.amount }} · this week {{ p.days - p.missed }}/{{ p.days }} days done so far ·
+          {% if p.earned %}<span class="payday-yes">on track</span>{% else %}<span class="payday-no">missed ({{ p.missed }} days)</span>{% endif %}</span>
+      {% endif %}
+    </div>
+  {% endfor %}
+  {% if payday_history %}
+    <h3 class="section-subtitle">Past weeks</h3>
+    <ul class="manage-list">
+      {% for r in payday_history %}
+        <li class="manage-row payday-row">
+          <span>{{ r.kid.avatar_emoji }} {{ r.kid.name }} · week of {{ r.week.strftime('%b %-d') }} · {{ r.days - r.missed }}/{{ r.days }} days</span>
+          {% if not r.earned %}
+            <span class="payday-no">❌ missed</span>
+          {% else %}
+            <form method="post" action="/parent/payday/{{ r.id }}/paid" class="inline-form">
+              {% if r.paid_at %}
+                <span class="payday-yes">✅ {{ r.amount }} paid</span>
+                <button type="submit" class="btn btn-small btn-ghost">Undo</button>
+              {% else %}
+                <span class="payday-due">💵 {{ r.amount }} to pay</span>
+                <button type="submit" class="btn btn-small btn-primary">Mark paid</button>
+              {% endif %}
+            </form>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+</section>
+
 <section class="card">
   <h2 class="section-title">➕ Add a must-do</h2>
   <form method="post" action="/parent/must-dos/add" class="stack-form" data-emoji-form data-emoji-target="emoji">

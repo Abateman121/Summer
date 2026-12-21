@@ -608,3 +608,46 @@ def test_must_dos_gate_points_until_done(client):
     client.post(f"/parent/must-dos/{teeth}/toggle")
     with _db() as db:
         assert not required.gate_open(db, kid_id)
+
+
+def test_payday_settles_weeks_and_marks_paid(client):
+    from datetime import datetime, timedelta
+
+    from app import achievements, notify, payday
+
+    this_monday = achievements.start_of_week()
+    week1, week2 = this_monday - timedelta(days=14), this_monday - timedelta(days=7)
+    with _db() as db:
+        kid = models.Kid(name="Payer", payday_amount="$5")
+        db.add(kid)
+        db.flush()
+        chore = models.RequiredChore(kid_id=kid.id, name="Feed dog", days="0123456",
+                                     created_at=datetime(2000, 1, 1))
+        db.add(chore)
+        db.flush()
+        # week 1: one day missed (allowed); week 2: two days missed
+        for i in range(7):
+            if i != 3:
+                db.add(models.RequiredCheck(required_chore_id=chore.id, day=week1 + timedelta(days=i)))
+            if i not in (2, 5):
+                db.add(models.RequiredCheck(required_chore_id=chore.id, day=week2 + timedelta(days=i)))
+        notify.set_setting(db, payday.SINCE_KEY, week1.isoformat())
+        notify.set_setting(db, payday.SETTLED_KEY, "")
+        db.commit()
+        kid_id = kid.id
+        payday.settle(db)
+        rows = db.execute(select(models.PaydayWeek).where(models.PaydayWeek.kid_id == kid_id)
+                          .order_by(models.PaydayWeek.week)).scalars().all()
+        assert [(r.week, r.days, r.missed, r.earned) for r in rows] == [(week1, 7, 1, True), (week2, 7, 2, False)]
+        assert payday.settle(db) == []  # settled once only
+        earned_id = rows[0].id
+
+    page = client.get("/parent/must-dos").text
+    assert "💵 $5 to pay" in page and "❌ missed" in page
+    r = client.post(f"/parent/payday/{earned_id}/paid", follow_redirects=False)
+    assert "paid" in r.headers["location"]
+    assert "✅ $5 paid" in client.get("/parent/must-dos").text
+    assert "💵 Payday: $5" in client.get(f"/kid/{kid_id}").text
+    # Kids without an amount have no Payday
+    with _db() as db:
+        assert payday.kid_progress(db, models.Kid(name="x")) is None
