@@ -55,7 +55,7 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
 
 ### E-reader
 - **Reading → My books** — each kid signs in with their PIN and reads their
-  own books in the app: tap or swipe to turn pages, chapters, text size,
+  own books in the app: tap, swipe or use the mouse wheel to turn pages, chapters, text size,
   light/sepia/night. Every kid's page is remembered on all devices.
 - **Which books** — the library is a folder (`LIBRARY_DIR`, default
   `/app/data/library`) with `library.json` and one `<id>.epub` (or `<id>.pdf`) + `<id>.jpg`

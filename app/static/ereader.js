@@ -293,6 +293,29 @@
     if (e.clientX < window.innerWidth * 0.33) prev(); else next();
   });
 
+  // Mouse wheel: down = next page. One page per notch; a touchpad swipe, which
+  // sends a long stream of small steps, turns one page until it goes quiet.
+  var wheelLast = 0, wheelTurned = 0, wheelSum = 0;
+  touch.addEventListener("wheel", function (e) {
+    if (e.ctrlKey || zoomed()) return; // zooming
+    e.preventDefault();
+    var by = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    var notch = e.deltaMode !== 0 || Math.abs(by) >= 80;
+    var now = Date.now();
+    if (now - wheelLast > 200) wheelSum = 0;
+    wheelLast = now;
+    if (wheelSum === null) { // already turned during this swipe
+      if (!notch || now - wheelTurned < 250) return;
+      wheelSum = 0;
+    }
+    wheelSum += by;
+    if (!notch && Math.abs(wheelSum) < 30) return;
+    closePanels();
+    if (wheelSum > 0) next(); else prev();
+    wheelSum = null;
+    wheelTurned = now;
+  }, { passive: false });
+
   // ---- panels ------------------------------------------------------------
   function closePanels() {
     var open = false;
