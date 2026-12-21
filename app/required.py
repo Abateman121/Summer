@@ -88,14 +88,14 @@ def gate_message(db: Session, kid: models.Kid) -> str:
 
 
 def status(db: Session, kid_ids: list[int]) -> dict[int, dict]:
-    """kid_id -> {done, total, left: [must-dos still to do]} for today, only for
+    """kid_id -> {done, total, left: [must-dos still to do], items: [(must-do, ticked?)]} for today, only for
     kids with must-dos today. Used by the kid cards (home page and /embed/kids)."""
     out = {}
     for kid_id in kid_ids:
         items = todays_list(db, kid_id)
         if items:
             out[kid_id] = {"done": sum(1 for _, d in items if d), "total": len(items),
-                           "left": [c for c, d in items if not d]}
+                           "left": [c for c, d in items if not d], "items": items}
     return out
 
 

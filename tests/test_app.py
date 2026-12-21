@@ -576,7 +576,9 @@ def test_must_dos_gate_points_until_done(client):
         assert not required.gate_open(db, kid_id)
     page = client.get(f"/kid/{kid_id}").text
     assert "Today's must-dos 0/2" in page and "Make bed" in page
-    assert "Must-dos left (0/2 done)" in client.get("/").text and "Make bed" in client.get("/embed/kids").text
+    home = client.get("/").text
+    assert "Today's must-dos" in home and "0/2 done" in home and "Must-dos left" not in home
+    assert "Must-dos left (0/2 done)" in client.get("/embed/kids").text and "Make bed" in client.get("/embed/kids").text
 
     # Chore requests are blocked and say what's left
     r = client.post(f"/kid/{kid_id}/request-chore", data={"chore_id": chore_id}, follow_redirects=False)

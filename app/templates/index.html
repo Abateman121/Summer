@@ -46,10 +46,29 @@
 </section>
 {% endif %}
 
+{% if must_do_status and leaderboard %}
+<section class="card must-do-board">
+  <h2 class="section-title">✅ Today's must-dos</h2>
+  <ul class="must-do-board-list">
+    {% for entry in leaderboard if entry.kid.id in must_do_status %}
+      {% set md = must_do_status[entry.kid.id] %}
+      <li class="must-do-board-row" style="--kid-color: {{ entry.kid.color }}">
+        <a class="must-do-board-kid" href="/kid/{{ entry.kid.id }}">{{ entry.kid.avatar_emoji }} {{ entry.kid.name }}</a>
+        <span class="must-do-board-count{% if not md.left %} all-done{% endif %}">{% if md.left %}{{ md.done }}/{{ md.total }} done{% else %}🎉 all done{% endif %}</span>
+        <div class="must-do-chips">
+          {% for c, done in md["items"] %}<span class="chip must-do-chip{% if done %} done{% endif %}">{{ '✔️' if done else c.emoji }} {{ c.name }}</span>{% endfor %}
+        </div>
+      </li>
+    {% endfor %}
+  </ul>
+  <p class="muted small">Tap your name to tick off what you've finished.</p>
+</section>
+{% endif %}
+
 {% if leaderboard|length > 0 %}
 <section class="kids-grid">
   <h2 class="section-title">All Kids</h2>
-  {% include "_kid_cards.html" %}
+  {% with hide_must_dos = true %}{% include "_kid_cards.html" %}{% endwith %}
 </section>
 {% endif %}
 

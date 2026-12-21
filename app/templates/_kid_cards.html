@@ -21,7 +21,7 @@
           {% if entry.weekly_spent %}&middot; {{ entry.weekly_spent }} redeemed{% endif %}
         {% endif %}
       </div>
-      {% if must_do_status and entry.kid.id in must_do_status %}
+      {% if must_do_status and not hide_must_dos and entry.kid.id in must_do_status %}
         {% set md = must_do_status[entry.kid.id] %}
         {% if md.left %}
           <div class="kid-must-dos">⏳ Must-dos left ({{ md.done }}/{{ md.total }} done):</div>
