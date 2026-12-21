@@ -102,6 +102,15 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("quiz_attempts", "points_held", "BOOLEAN NOT NULL DEFAULT 0"),
     # Payday amount per kid (v0.13.0)
     ("kids", "payday_amount", "VARCHAR(32)"),
+    # e-reader and a quiz clock that pauses (v0.15.0)
+    ("kids", "book_tag", "VARCHAR(64)"),
+    ("kids", "quiz_open_book", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("quiz_attempts", "clock_at", "DATETIME"),
+    ("quiz_attempts", "clock_seconds", "FLOAT NOT NULL DEFAULT 0"),
+    ("quiz_attempts", "clock_book_seconds", "FLOAT NOT NULL DEFAULT 0"),
+    ("quiz_attempts", "clock_reports", "INTEGER NOT NULL DEFAULT 0"),
+    ("quiz_answers", "book_seconds", "FLOAT NOT NULL DEFAULT 0"),
+    ("quiz_answers", "away_seconds", "FLOAT NOT NULL DEFAULT 0"),
 ]
 
 _ADDED_INDEXES: list[str] = [

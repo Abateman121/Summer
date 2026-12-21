@@ -53,6 +53,24 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
   toward any badge. Only activity since the "badges_since" setting counts.
 - **Day streak** — consecutive days with at least one chore completed.
 
+### E-reader
+- **Reading → My books** — each kid signs in with their PIN and reads their
+  own books in the app: tap or swipe to turn pages, chapters, text size,
+  light/sepia/night. Every kid's page is remembered on all devices.
+- **Which books** — the library is a folder (`LIBRARY_DIR`, default
+  `/app/data/library`) with `library.json` and one `<id>.epub` (or `<id>.pdf`) + `<id>.jpg`
+  per book. A kid sees the books tagged with their name, or with another
+  tag picked on **Parent → Kids** ("Same books as …"). The app never writes there.
+- **Open-book quizzes** — a switch per kid on **Parent → Kids**. On: a "Look in
+  the book" button on every question. Off: the book is locked until the quiz
+  is finished.
+- **Quiz clock** — runs on the question and in the open book, and pauses when
+  the screen is off or another app is open. Parents see all three times.
+
+`library.json`: `{"books": [{"id": 1, "title": "…", "authors": "…", "series": null,
+"series_index": null, "ar_level": 3.2, "tags": ["Rose"], "format": "epub"}]}`
+With `"format": "pdf"` the pages are shown exactly as printed (picture books, scans).
+
 ### Reading quizzes
 - **Reading tab** — a cover grid of every book with a quiz: search, AR
   level chips and a "by series" view (series number order).
@@ -60,7 +78,8 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
   quizzes), then answer one question per screen. Unfinished quizzes resume.
 - Score, pass/fail and **time per quiz and per question** (measured on
   the server) are recorded; kids see their answers and the right answer
-  for each one they missed; parents see everything on **Parent → Reading**.
+  for each one they missed; on **Parent → Reading** parents open any test and see
+  every choice, the kid's pick and the right answer (or only the missed ones).
 - **Points:** a quiz is worth the book's AR points × 10, halved for books at
   AR level 5 and up (at least 5). Each kid can have a "quiz points from AR
   level" (Parent → Kids): below it they can take quizzes but earn nothing.
@@ -263,6 +282,7 @@ Choremeleon/
 ├── app/
 │   ├── main.py            # FastAPI app + family/parent routes, exports
 │   ├── admin.py           # platform admin routes (setup, login, settings)
+│   ├── ereader.py         # e-reader: book list, book files, saved places
 │   ├── reading.py         # reading quizzes: bookshelf, quiz, parent report, import
 │   ├── notify.py          # settings store, SMTP email, Pushover, digest
 │   ├── web.py             # shared templates, render/redirect helpers

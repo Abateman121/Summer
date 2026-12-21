@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}My books — Choremeleon{% endblock %}
+{% block content %}
+
+<a class="back-link" href="/reading">← Quizzes</a>
+<header class="page-header">
+  <h1>📖 {{ (reader.name ~ "'s books") if reader else "My books" }}</h1>
+  {% if reader %}<p class="muted">Tap a book to read it here. It remembers your page.</p>{% endif %}
+</header>
+
+{% macro cover(b, p) %}
+<a class="book" href="/reading/read/{{ b.id }}"
+   data-search="{{ (b.title ~ ' ' ~ b.authors ~ ' ' ~ (b.series or ''))|lower }}"
+   data-level="{{ level_band(b.ar_level) }}"
+   data-series="{{ b.series or '' }}"
+   data-sidx="{{ b.series_index if b.series_index is not none else '' }}">
+  <span class="book-cover">
+    <img src="/reading/read/{{ b.id }}/cover" alt="" loading="lazy">
+    {% if p %}<span class="book-badge {{ 'book-badge-pass' if p.percent >= 100 else 'book-badge-try' }}">{{ '✓ Read' if p.percent >= 100 else (p.percent|round|int ~ '%') }}</span>{% endif %}
+  </span>
+  <span class="book-title">{{ b.title }}</span>
+  <span class="book-meta">{% if b.ar_level is not none %}Level {{ '%.1f'|format(b.ar_level) }}{% endif %}{% if b.series and b.series_index is not none %} · #{{ '%g'|format(b.series_index) }}{% endif %}</span>
+</a>
+{% endmacro %}
+
+{% if not has_library %}
+<section class="empty-state"><h2>No books here yet</h2><p>A parent needs to add the book library.</p></section>
+{% elif not reader %}
+{% set picked = request.query_params.get('kid') %}
+<section class="card">
+  <h2 class="section-title">Who's reading?</h2>
+  <form method="post" action="/reading/library/open" class="reader-form">
+    <input type="hidden" name="next" value="{{ next }}">
+    <div class="reader-pick" role="radiogroup" aria-label="Pick your name">
+      {% for k in kids %}
+        <label class="reader-option" style="--kid-color: {{ k.color }}">
+          <input type="radio" name="kid_id" value="{{ k.id }}" required{% if picked == k.id|string %} checked{% endif %}>
+          <span class="reader-avatar">{{ k.avatar_emoji }}</span>
+          <span class="reader-name">{{ k.name }}</span>
+        </label>
+      {% endfor %}
+    </div>
+    <div class="form-row">
+      <label for="lib-pin">Your PIN</label>
+      <input type="password" name="kid_pin" id="lib-pin" class="pin-input" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="••••" required>
+    </div>
+    <button type="submit" class="btn btn-primary btn-large quiz-start">Open my books</button>
+  </form>
+</section>
+{% else %}
+<div class="reader-bar" style="--kid-color: {{ reader.color }}">
+  <span class="reader-avatar">{{ reader.avatar_emoji }}</span>
+  <span>Reading as <strong>{{ reader.name }}</strong></span>
+  <a class="reader-switch" href="/reading/switch?next=/reading/library">Not you?</a>
+</div>
+{% if going %}
+<h2 class="section-title">Keep reading</h2>
+<div class="shelf">{% for b, p in going %}{{ cover(b, p) }}{% endfor %}</div>
+<h2 class="section-title">All books</h2>
+{% endif %}
+{% if books %}
+<section class="shelf-tools" aria-label="Find a book">
+  <input type="search" class="shelf-search" id="shelf-search" placeholder="🔎 Search title, author or series" autocomplete="off">
+  <div class="shelf-chips" role="group" aria-label="AR level">
+    <button type="button" class="chip selected" data-level="">All levels</button>
+    {% for band in bands %}
+      <button type="button" class="chip" data-level="{{ band }}">{{ "Level " ~ band if band != "?" else "No level" }}</button>
+    {% endfor %}
+  </div>
+  <div class="shelf-view" role="group" aria-label="View">
+    <button type="button" class="chip selected" data-view="covers">🖼️ All books</button>
+    <button type="button" class="chip" data-view="series">📖 By series</button>
+  </div>
+</section>
+<p class="muted small" id="shelf-count"></p>
+<div id="shelf" class="shelf">{% for b in books %}{{ cover(b, places.get(b.id)) }}{% endfor %}</div>
+<div id="shelf-series" class="shelf-series" hidden></div>
+<p class="empty-state" id="shelf-none" hidden>No books match. Try a different search.</p>
+<script src="/static/reading.js" defer></script>
+{% else %}
+<section class="empty-state"><h2>No books on your list yet</h2><p>Ask a parent to add some.</p></section>
+{% endif %}
+{% endif %}
+{% endblock %}

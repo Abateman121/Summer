@@ -43,6 +43,10 @@ class Kid(Base):
     quiz_limit_period: Mapped[str] = mapped_column(String(8), default="day", nullable=False)
     # Payday (v0.13.0): what the parent pays for a week of must-dos (e.g. "$5"); blank = no Payday.
     payday_amount: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # E-reader (v0.15.0): whose Calibre tag lists this kid's books (blank = their own name),
+    # and whether they may look in the book while taking its quiz.
+    book_tag: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    quiz_open_book: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
 
     goal_reward: Mapped["Reward | None"] = relationship(foreign_keys=[goal_reward_id])
@@ -368,7 +372,9 @@ class QuizAttempt(Base):
 
     Timing is measured on the server: `shown_at` is when the current
     question (`current_question_id`) was first shown, so reloading the page
-    doesn't restart the clock.
+    doesn't restart the clock. The page reports every few seconds that it is
+    on screen; `clock_*` adds that up for the current question, so the clock
+    stops while the screen is off (see reading._clock_tick).
     """
 
     __tablename__ = "quiz_attempts"
@@ -380,6 +386,10 @@ class QuizAttempt(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     current_question_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     shown_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    clock_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    clock_seconds: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    clock_book_seconds: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    clock_reports: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     correct: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     total: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     passed: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
@@ -401,6 +411,14 @@ class QuizAttempt(Base):
     def percent(self) -> int:
         return round(100 * self.correct / self.total) if self.total else 0
 
+    @property
+    def book_seconds(self) -> float:
+        return sum(a.book_seconds for a in self.answers)
+
+    @property
+    def away_seconds(self) -> float:
+        return sum(a.away_seconds for a in self.answers)
+
 
 class QuizAnswer(Base):
     __tablename__ = "quiz_answers"
@@ -414,10 +432,30 @@ class QuizAnswer(Base):
     chosen: Mapped[str] = mapped_column(Text, nullable=False)
     is_correct: Mapped[bool] = mapped_column(Boolean, nullable=False)
     seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    # Part of `seconds` spent looking in the book, and time the screen was off or
+    # another app was open (not in `seconds`).
+    book_seconds: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    away_seconds: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     answered_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
 
     attempt: Mapped[QuizAttempt] = relationship(back_populates="answers")
     question: Mapped[QuizQuestion] = relationship()
+
+
+class ReadingPlace(Base):
+    """Where a kid is in a book they read in the app (one row per kid and book)."""
+
+    __tablename__ = "reading_places"
+    __table_args__ = (UniqueConstraint("kid_id", "calibre_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kid_id: Mapped[int] = mapped_column(ForeignKey("kids.id", ondelete="CASCADE"), nullable=False, index=True)
+    calibre_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    cfi: Mapped[str] = mapped_column(Text, default="", nullable=False)  # epub.js position
+    percent: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+
+    kid: Mapped[Kid] = relationship()
 
 
 FLAG_OPEN = "open"

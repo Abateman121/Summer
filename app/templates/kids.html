@@ -115,6 +115,22 @@
                     </select>
                   </div>
                 </div>
+                <div class="form-row">
+                  <label for="kp-open-{{ k.id }}"><input type="checkbox" name="quiz_open_book" id="kp-open-{{ k.id }}" value="yes"{% if k.quiz_open_book %} checked{% endif %}> Can look in the book during its quiz <span class="muted">(off = the book is locked in the app until the quiz is finished)</span></label>
+                </div>
+              </fieldset>
+              <fieldset class="quiz-settings">
+                <legend>📖 E-reader</legend>
+                <div class="form-row">
+                  <label for="kp-books-{{ k.id }}">Books to show <span class="muted">(everything in Calibre with this tag)</span></label>
+                  <select name="book_tag" id="kp-books-{{ k.id }}">
+                    <option value="">{{ k.name }}'s own tag</option>
+                    {% for t in book_tags if t|lower != k.name|lower %}
+                      <option value="{{ t }}"{% if k.book_tag == t %} selected{% endif %}>Same books as {{ t }}</option>
+                    {% endfor %}
+                    {% if k.book_tag and k.book_tag not in book_tags %}<option value="{{ k.book_tag }}" selected>Same books as {{ k.book_tag }}</option>{% endif %}
+                  </select>
+                </div>
               </fieldset>
               <fieldset class="quiz-settings">
                 <legend>💵 Payday</legend>

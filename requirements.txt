@@ -6,3 +6,6 @@ sqlalchemy>=2.0,<2.1
 jinja2>=3.1,<4
 python-multipart>=0.0.9
 itsdangerous>=2.2,<3
+# E-reader: draws the pages of PDF books
+pypdfium2>=4.30,<6
+pillow>=11.3,<13

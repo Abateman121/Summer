@@ -8,7 +8,9 @@ other parent page). Quizzes and covers come in through
 
 Timing is measured on the server: an attempt remembers which question is
 on screen and when it was first shown, so a reload doesn't restart the
-clock and a kid can't fake a time.
+clock and a kid can't fake a time. The page reports while it is on screen,
+so the clock pauses when the iPad's screen is off; that time is kept apart
+as "away".
 
 Points: a quiz is worth the book's AR points x 10, halved for books at AR
 level 5 and up (at least 5). A score of 100% pays all of it, 80-99% pays
@@ -46,6 +48,7 @@ PASS_PCT = 60  # also the lowest score that earns points; replaces the per-quiz 
 MIN_QUIZ_POINTS = 5
 HALF_POINTS_LEVEL = 5.0  # books at this AR level and up pay half points
 QUIZ_CHORE_NAME = "Reading quiz"
+CLOCK_GAP_MAX = 25  # seconds; the page reports every 10, a longer silence means it wasn't on screen
 
 
 def _utcnow() -> datetime:
@@ -287,6 +290,7 @@ def reading_home(request: Request, db: Session = Depends(get_db)) -> HTMLRespons
         best=best,
         bands=bands,
         level_band=_level_band,
+        has_library=bool(ereader.library()),
     )
 
 
@@ -331,6 +335,7 @@ def reading_book(book_id: int, request: Request, db: Session = Depends(get_db)) 
         quiz=quiz,
         question_count=len(quiz.questions),
         reader=reader,
+        readable=ereader.can_read(reader, book.calibre_id),
         attempts=attempts,
         kids=kids,
         fmt_seconds=fmt_seconds,
@@ -397,6 +402,36 @@ def _own_attempt(attempt_id: int, request: Request, db: Session) -> models.QuizA
     return attempt
 
 
+def _clock_tick(attempt: models.QuizAttempt, now: datetime, *, on: bool = True, book: bool = False) -> None:
+    """Count the time since the last report, at most CLOCK_GAP_MAX of it."""
+    if attempt.clock_at is not None:
+        gap = min(CLOCK_GAP_MAX, max(0.0, (now - _aware(attempt.clock_at)).total_seconds()))
+        attempt.clock_seconds = (attempt.clock_seconds or 0.0) + gap
+        if book:
+            attempt.clock_book_seconds = (attempt.clock_book_seconds or 0.0) + gap
+    attempt.clock_at = now if on else None
+
+
+def _clock_reset(attempt: models.QuizAttempt, now: datetime | None) -> None:
+    attempt.clock_at = now
+    attempt.clock_seconds = attempt.clock_book_seconds = 0.0
+    attempt.clock_reports = 0
+
+
+@router.post("/reading/attempt/{attempt_id}/clock")
+def reading_clock(
+    attempt_id: int, request: Request, q: int, on: int = 1, book: int = 0, db: Session = Depends(get_db)
+) -> Response:
+    """The quiz page (or the open book) says it is on screen, or just went off."""
+    attempt = _own_attempt(attempt_id, request, db)
+    if attempt.finished_at is None and attempt.current_question_id == q:  # else a late report
+        _clock_tick(attempt, _utcnow(), on=bool(on), book=bool(book))
+        attempt.clock_reports = (attempt.clock_reports or 0) + 1
+        db.commit()
+        _set_reader(request, attempt.kid_id)
+    return Response(status_code=204)
+
+
 def _next_question(attempt: models.QuizAttempt) -> models.QuizQuestion | None:
     done = {a.question_id for a in attempt.answers}
     return next((q for q in attempt.quiz.questions if q.id not in done), None)
@@ -430,6 +465,7 @@ def reading_attempt(attempt_id: int, request: Request, db: Session = Depends(get
     if attempt.current_question_id != question.id or attempt.shown_at is None:
         attempt.current_question_id = question.id
         attempt.shown_at = _utcnow()
+        _clock_reset(attempt, attempt.shown_at)
         db.commit()
     _set_reader(request, attempt.kid_id)
     return render(
@@ -440,6 +476,7 @@ def reading_attempt(attempt_id: int, request: Request, db: Session = Depends(get
         question=question,
         number=len(attempt.answers) + 1,
         total=len(attempt.quiz.questions),
+        look_in_book=attempt.kid.quiz_open_book and ereader.can_read(attempt.kid, attempt.quiz.book.calibre_id),
     )
 
 
@@ -462,7 +499,12 @@ def reading_answer(
     if not 0 <= choice < len(options):
         return redirect(f"/reading/attempt/{attempt.id}")
     now = _utcnow()
-    seconds = max(0.0, (now - _aware(attempt.shown_at or now)).total_seconds())
+    wall = max(0.0, (now - _aware(attempt.shown_at or now)).total_seconds())
+    if attempt.clock_reports:
+        _clock_tick(attempt, now)
+        seconds = min(wall, attempt.clock_seconds)
+    else:  # answered before the first report, or the browser sends none
+        seconds = wall
     chosen = options[choice]
     answer = models.QuizAnswer(
         attempt_id=attempt.id,
@@ -470,6 +512,8 @@ def reading_answer(
         chosen=chosen,
         is_correct=chosen == question.answer,
         seconds=round(seconds, 1),
+        book_seconds=round(min(seconds, attempt.clock_book_seconds or 0.0), 1),
+        away_seconds=round(wall - seconds, 1),
         answered_at=now,
     )
     attempt.answers.append(answer)
@@ -477,6 +521,7 @@ def reading_answer(
     attempt.correct = sum(1 for a in attempt.answers if a.is_correct)
     attempt.current_question_id = None
     attempt.shown_at = None
+    _clock_reset(attempt, None)
     if _next_question(attempt) is None:
         attempt.total = len(attempt.quiz.questions)
         attempt.finished_at = now
@@ -587,12 +632,13 @@ def parent_reading(request: Request, kid: int | None = None, db: Session = Depen
         attempts=attempts,
         summary=summary,
         book_count=book_count,
+        places=ereader.places_for_parent(db, kid),
         fmt_seconds=fmt_seconds,
     )
 
 
 @parent_router.get("/parent/reading/attempt/{attempt_id}", response_class=HTMLResponse)
-def parent_reading_attempt(attempt_id: int, request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
+def parent_reading_attempt(attempt_id: int, request: Request, missed: bool = False, db: Session = Depends(get_db)) -> HTMLResponse:
     attempt = db.execute(
         select(models.QuizAttempt)
         .options(
@@ -612,6 +658,7 @@ def parent_reading_attempt(attempt_id: int, request: Request, db: Session = Depe
         attempt=attempt,
         book=attempt.quiz.book,
         rows=[(q, by_q.get(q.id)) for q in attempt.quiz.questions],
+        only_missed=missed,
         fmt_seconds=fmt_seconds,
     )
 
@@ -810,3 +857,7 @@ def import_folder(db: Session, folder: Path) -> dict[str, int]:
             print(f"{path.name}: {exc}")
         counts[result] = counts.get(result, 0) + 1
     return counts
+
+
+# At the end: ereader imports the reader sign-in helpers above.
+from app import ereader  # noqa: E402

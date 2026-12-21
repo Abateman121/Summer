@@ -7,6 +7,10 @@
   <p class="muted">Pick the book you read and take its quiz.</p>
 </header>
 
+{% if has_library %}
+<p><a class="btn btn-primary btn-large" href="/reading/library">📖 {{ (reader.name ~ "'s books") if reader else "Read my books" }}</a></p>
+{% endif %}
+
 {% if reader %}
 <div class="reader-bar" style="--kid-color: {{ reader.color }}">
   <span class="reader-avatar">{{ reader.avatar_emoji }}</span>

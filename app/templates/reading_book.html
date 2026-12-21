@@ -37,6 +37,9 @@
     </form>
     {% if limit and not unfinished %}<p class="muted small">{{ limit.message }}</p>{% endif %}
     {% endif %}
+    {% if readable and (reader.quiz_open_book or not unfinished) %}
+      <p><a class="btn btn-ghost" href="/reading/read/{{ book.calibre_id }}">📖 Read this book</a></p>
+    {% endif %}
     <p class="muted small">Not {{ reader.name }}? <a href="/reading/switch?next=/reading/book/{{ book.id }}">Switch reader</a></p>
 
     {% if attempts %}

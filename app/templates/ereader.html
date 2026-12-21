@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7f3e9">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <title>{{ book.title }} — Choremeleon</title>
+  <link rel="stylesheet" href="/static/ereader.css?v={{ app_version }}">
+</head>
+<body data-paper="light">
+  <header class="er-bar">
+    <a class="er-btn er-back{% if in_quiz %} er-back-quiz{% endif %}" id="er-back" href="/reading/library">{{ "← Back to the quiz" if in_quiz else "← Books" }}</a>
+    <span class="er-title">{{ book.title }}</span>
+    <button type="button" class="er-btn" id="er-toc-btn"{% if pdf %} hidden{% endif %} aria-expanded="false">☰ <span class="er-wide">Chapters</span></button>
+    <button type="button" class="er-btn" id="er-look-btn" aria-expanded="false" aria-label="Text size and colors">Aa</button>
+  </header>
+
+  <main class="er-page">
+    <div id="er-view"></div>
+    <div id="er-touch" role="application" aria-label="Tap the right side for the next page, the left side to go back"></div>
+    <p id="er-status">Opening the book…</p>
+  </main>
+
+  <footer class="er-foot">
+    <button type="button" class="er-btn" id="er-prev" aria-label="Page back">‹</button>
+    <span class="er-progress"><span id="er-chapter"></span> <span id="er-percent"></span></span>
+    <button type="button" class="er-btn" id="er-next" aria-label="Next page">›</button>
+  </footer>
+
+  <nav class="er-panel" id="er-toc" hidden aria-label="Chapters"><ul></ul></nav>
+  <div class="er-panel er-look" id="er-look" hidden>
+    <div class="er-row" id="er-size-row"><button type="button" class="er-btn" id="er-smaller">A−</button><span id="er-size">100%</span><button type="button" class="er-btn" id="er-bigger">A+</button></div>
+    <div class="er-row">
+      <button type="button" class="er-btn" data-paper-pick="light">Light</button>
+      <button type="button" class="er-btn" data-paper-pick="sepia">Sepia</button>
+      <button type="button" class="er-btn" data-paper-pick="night">Night</button>
+    </div>
+  </div>
+  {% if quiz_book and not in_quiz %}
+  <a class="er-quiz" id="er-quiz" href="/reading/book/{{ quiz_book.id }}" hidden>🎉 You finished it! Take the quiz →</a>
+  {% endif %}
+
+  <script type="application/json" id="er-setup">{{ setup|tojson }}</script>
+  {% if not pdf %}<script src="/static/vendor/epub.min.js"></script>{% endif %}
+  <script src="/static/ereader.js?v={{ app_version }}"></script>
+  {% if setup.clock %}<script src="/static/quizclock.js" data-clock="{{ setup.clock }}"></script>{% endif %}
+</body>
+</html>

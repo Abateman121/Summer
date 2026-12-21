@@ -50,18 +50,19 @@
 
 <section class="card">
   <h2 class="section-title">
-    {% if kid_filter %}Quizzes taken by {% for k in kids if k.id == kid_filter %}{{ k.name }}{% endfor %} · <a href="/parent/reading" class="small">show everyone</a>{% else %}Recent quizzes{% endif %}
+    {% if kid_filter %}Quizzes taken by {% for k in kids if k.id == kid_filter %}{{ k.name }}{% endfor %} · <a href="/parent/reading" class="small">show everyone</a>{% else %}Tests taken{% endif %}
   </h2>
+  <p class="muted small">Tap a test to see every question, what they picked and the right answer.</p>
   {% if attempts %}
   <div class="table-scroll">
-  <table class="history-table">
+  <table class="history-table tests-table">
     <thead><tr><th>When</th><th>Kid</th><th>Book</th><th>Score</th><th>Points</th><th>Time</th><th></th></tr></thead>
     <tbody>
       {% for a in attempts %}
         <tr>
           <td>{{ a.started_at|humantime }}</td>
           <td>{{ a.kid.avatar_emoji }} {{ a.kid.name }}</td>
-          <td>{{ a.quiz.book.title }}{% if a.quiz.version > 1 %} <span class="muted small">v{{ a.quiz.version }}</span>{% endif %}</td>
+          <td class="test-book"><a href="/parent/reading/attempt/{{ a.id }}">{{ a.quiz.book.title }}</a>{% if a.quiz.version > 1 %} <span class="muted small">v{{ a.quiz.version }}</span>{% endif %}</td>
           <td>
             {% if a.finished_at %}
               {{ '✅' if a.passed else '❌' }} {{ a.correct }}/{{ a.total }} ({{ a.percent }}%)
@@ -71,7 +72,7 @@
           </td>
           <td>{{ ('+' ~ a.points_awarded) if a.points_awarded else '' }}</td>
           <td>{{ fmt_seconds(a.seconds) }}</td>
-          <td><a href="/parent/reading/attempt/{{ a.id }}">Details</a></td>
+          <td class="test-open"><a class="btn btn-small btn-primary" href="/parent/reading/attempt/{{ a.id }}">Review answers</a></td>
         </tr>
       {% endfor %}
     </tbody>
@@ -81,5 +82,16 @@
     <p class="muted">No quizzes taken yet.</p>
   {% endif %}
 </section>
+
+{% if places %}
+<section class="card">
+  <h2 class="section-title">📖 Reading in the app</h2>
+  <ul class="status-list">
+    {% for p, title in places %}
+      <li>{{ p.kid.avatar_emoji }} {{ p.kid.name }}: {{ title }} · {{ p.percent|round|int }}% <span class="muted small">· {{ p.updated_at|humantime }}</span></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
 
 {% endblock %}

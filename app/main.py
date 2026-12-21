@@ -38,13 +38,13 @@ from fastapi.responses import (
 )
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from starlette.background import BackgroundTask
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import achievements, admin, logfile, models, notify, payday, reading, required
+from app import achievements, admin, ereader, logfile, models, notify, payday, reading, required
 from app import badges as badge_awards
 from app.auth import (
     SESSION_EPOCH_SETTING,
@@ -230,6 +230,7 @@ app.add_middleware(SecureCookieOnHttps)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.include_router(admin.router)
 app.include_router(reading.router)
+app.include_router(ereader.router)
 app.include_router(required.router)
 
 
@@ -1695,7 +1696,7 @@ def parent_history(request: Request, week: str = "", db: Session = Depends(get_d
 def parent_kids(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
     kids = db.execute(select(models.Kid).order_by(models.Kid.name)).scalars().all()
     balances = _kid_balances(db)
-    return _render(request, "kids.html", kids=kids, balances=balances)
+    return _render(request, "kids.html", kids=kids, balances=balances, book_tags=ereader.library_tags())
 
 
 @app.post("/parent/kids/add", dependencies=[Depends(_require_parent_or_redirect)])
@@ -1739,6 +1740,8 @@ def parent_kids_edit(
     quiz_limit: Annotated[str, Form()] = "",
     quiz_limit_period: Annotated[str, Form()] = "day",
     payday_amount: Annotated[str, Form()] = "",
+    book_tag: Annotated[str, Form()] = "",
+    quiz_open_book: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
     kid = db.get(models.Kid, kid_id)
@@ -1772,6 +1775,8 @@ def parent_kids_edit(
     kid.quiz_limit = limit
     kid.quiz_limit_period = "week" if quiz_limit_period == "week" else "day"
     kid.payday_amount = payday_amount.strip()[:32] or None
+    kid.book_tag = book_tag.strip()[:64] or None
+    kid.quiz_open_book = quiz_open_book == "yes"
     # Update PIN: clear if checkbox set, else set if provided, else keep
     if clear_pin == "yes":
         kid.pin = None
@@ -1782,12 +1787,27 @@ def parent_kids_edit(
     return _redirect("/parent/kids", msg=f"Updated {kid.name}.")
 
 
+def _delete_kid_rows(db: Session, kid_id: int) -> None:
+    """Delete everything that belongs to a kid.
+
+    SQLite doesn't enforce the foreign keys here and reuses IDs, so rows
+    left behind (quizzes, badges, places in books) would show up for the
+    next kid added.
+    """
+    attempts = select(models.QuizAttempt.id).where(models.QuizAttempt.kid_id == kid_id)
+    db.execute(delete(models.QuizAnswer).where(models.QuizAnswer.attempt_id.in_(attempts)))
+    for table in reversed(models.Base.metadata.sorted_tables):
+        if "kid_id" in table.c:
+            db.execute(table.delete().where(table.c.kid_id == kid_id))
+
+
 @app.post("/parent/kids/{kid_id}/delete", dependencies=[Depends(_require_parent_or_redirect)])
 def parent_kids_delete(kid_id: int, db: Session = Depends(get_db)) -> RedirectResponse:
     kid = db.get(models.Kid, kid_id)
     if not kid:
         return _redirect("/parent/kids", error="Kid not found.")
     name = kid.name
+    _delete_kid_rows(db, kid_id)
     db.delete(kid)
     db.commit()
     return _redirect("/parent/kids", msg=f"Removed {name}.")
