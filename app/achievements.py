@@ -151,6 +151,8 @@ def longest_streak_reached(days: set[date], length: int) -> date | None:
 
 BADGE_REWARD_CHORE = "Badge reward"  # hidden system chore the rewards are logged against
 
+RIDDLE_BONUS_CHORE = "Riddle bonus"  # same, for the extra points of a solved riddle (app/riddles.py)
+
 BADGES: list[dict] = [
     # Lifetime points (chores + reading quizzes)
     {"key": "half_century", "name": "Half Century", "emoji": "💵", "points": 2, "description": "Earn 50 points."},
@@ -185,6 +187,9 @@ BADGES: list[dict] = [
     {"key": "wise_owl", "name": "Wise Owl", "emoji": "🦉", "points": 20, "description": "Pass quizzes on 25 books."},
     # Other
     {"key": "big_spender", "name": "Big Spender", "emoji": "🎁", "points": 2, "description": "Redeem your first reward."},
+    # Earned again for every riddle; the reward is the multiplied chore (app/riddles.py)
+    {"key": "riddle_breaker", "name": "Riddle Breaker", "emoji": "🗝️", "points": 0, "repeat": True,
+     "description": "Be the first to solve a riddle and do its secret chore."},
     # Weekly: earned again every week, when the week resets
     {"key": "champion_of_week", "name": "Champion of the Week", "emoji": "🥇", "points": 10, "weekly": True,
      "description": "Most points of everyone in a week (ties all win)."},
@@ -218,11 +223,12 @@ def _utc(dt: datetime) -> datetime:
 
 
 def _kind(c) -> str:
-    """'chore' (a real chore), 'quiz' (reading quiz points) or 'reward' (badge reward)."""
+    """'chore' (a real chore), 'quiz' (reading quiz points), 'riddle' (riddle
+    bonus) or 'reward' (badge reward)."""
     chore = getattr(c, "chore", None)
     if chore is None or not getattr(chore, "is_system", False):
         return "chore"
-    return "reward" if chore.name == BADGE_REWARD_CHORE else "quiz"
+    return {BADGE_REWARD_CHORE: "reward", RIDDLE_BONUS_CHORE: "riddle"}.get(chore.name, "quiz")
 
 
 def badge_earn_times(

@@ -11,7 +11,9 @@
 </header>
 
 {% if home_banner %}
-<section class="home-banner" role="note">{{ home_banner }}</section>
+<section class="home-banner{% if riddle %} home-riddle{% endif %}" role="note">
+{%- if riddle %}<span class="riddle-tag">🗝️ {% if riddle.status == 'solved' and riddle.kid %}{{ riddle.kid.avatar_emoji }} {{ riddle.kid.name }} broke the riddle!{% else %}Riddle: the first to solve it and do the secret chore gets a bonus{% endif %}</span>{% endif %}
+{{- home_banner }}</section>
 {% endif %}
 
 {% if leaderboard %}

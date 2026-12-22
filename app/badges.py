@@ -156,6 +156,7 @@ def badge_board(db: Session, kid: models.Kid) -> list[dict]:
         board.append({
             **spec,
             "weekly": spec.get("weekly", False),
+            "repeat": spec.get("repeat", False),
             "earned": bool(mine),
             "earned_at": mine[-1].earned_at if mine else None,
             "count": len(mine),

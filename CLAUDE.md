@@ -29,6 +29,7 @@ app/
   models.py        # SQLAlchemy tables (family data + admin/settings/email log)
   auth.py          # PINs, PBKDF2 hashing, lockouts, API keys
   achievements.py  # PURE FUNCTIONS for streaks/balances/badges
+  riddles.py       # riddle notes: secret chore + multiplier; never show either to kids
   badges.py        # stores earned badges, pays rewards, settles weekly champions
   required.py      # must-do chores: daily checklist that gates earning points
   seed.py          # example data on empty DB

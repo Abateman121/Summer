@@ -163,3 +163,17 @@
     });
   });
 })();
+
+// Riddle note: show what the picked chore will be worth.
+document.querySelectorAll("[data-riddle]").forEach((box) => {
+  const chore = box.querySelector("select");
+  const times = box.querySelector("input");
+  const total = box.querySelector("[data-riddle-total]");
+  const show = () => {
+    const pts = Number(chore.selectedOptions[0].dataset.points);
+    total.textContent = chore.value && times.value ? `🗝️ ${pts} × ${times.value} = ${pts * Number(times.value)} points for the first to solve it` : "";
+  };
+  chore.addEventListener("change", show);
+  times.addEventListener("input", show);
+  show();
+});

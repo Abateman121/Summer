@@ -687,6 +687,88 @@ def test_parent_history_shows_weekly_results(client):
     assert "Weekly results" not in client.get("/").text  # parents only
 
 
+def test_riddle_note_pays_first_solver_and_undo_reopens(client):
+    from app import achievements, riddles
+
+    with _db() as db:
+        kids = [models.Kid(name="RiddleA"), models.Kid(name="RiddleB")]
+        chore, other = models.Chore(name="Secret hairballs", points=5), models.Chore(name="Not it", points=4)
+        db.add_all([*kids, chore, other])
+        db.commit()
+        a, b, chore_id, other_id = kids[0].id, kids[1].id, chore.id, other.id
+
+    def note():
+        with _db() as db:
+            return riddles.notify.get_setting(db, riddles.NOTE_KEY)
+
+    def earned(kid_id):
+        with _db() as db:
+            rows = db.execute(select(models.ChoreCompletion).where(
+                models.ChoreCompletion.kid_id == kid_id, models.ChoreCompletion.status == "approved")).scalars().all()
+            return sorted(c.points_earned for c in rows if c.chore.name != achievements.BADGE_REWARD_CHORE)
+
+    def badge_count(kid_id):
+        with _db() as db:
+            return db.execute(select(func.count(models.KidBadge.id)).where(
+                models.KidBadge.kid_id == kid_id, models.KidBadge.badge_key == "riddle_breaker")).scalar_one()
+
+    def request(kid_id, cid):
+        TestClient(app).post(f"/kid/{kid_id}/request-chore", data={"chore_id": cid})
+        with _db() as db:
+            return db.execute(select(func.max(models.ChoreCompletion.id)).where(
+                models.ChoreCompletion.kid_id == kid_id, models.ChoreCompletion.chore_id == cid)).scalar_one()
+
+    # Bad input is refused and sets nothing
+    for bad in ({"riddle_chore_id": "x"}, {"riddle_chore_id": chore_id, "riddle_multiplier": "99"}, {"riddle_chore_id": 99999}):
+        r = client.post("/parent/banner", data={"banner": "Who drifts?", **bad}, follow_redirects=False)
+        assert "error" in r.headers["location"]
+    client.post("/parent/banner", data={"banner": "They drift.", "riddle_chore_id": chore_id, "riddle_multiplier": "3"})
+
+    # Kids see that it is a riddle, not what it is about
+    kid_view = TestClient(app).get("/").text
+    assert "They drift." in kid_view and "Riddle: the first" in kid_view and "Secret hairballs" not in kid_view
+    first, late = request(a, chore_id), request(b, chore_id)
+    assert "Riddle answer" not in TestClient(app).get(f"/kid/{a}").text
+    page = client.get("/parent").text
+    assert "Riddle answer! 5 × 3 = 15 pts" in page and "sent it later" in page
+
+    # Another chore doesn't solve it; the answer does, with the approved amount
+    client.post(f"/parent/approve-completion/{request(a, other_id)}")
+    assert badge_count(a) == 0 and "Solved" not in note()
+    client.post(f"/parent/approve-completion/{first}", data={"points_override": "6"})
+    assert earned(a) == [4, 6, 12] and badge_count(a) == 1
+    assert note() == "They drift.\n\n✅ Solved!"
+    assert "RiddleA broke the riddle!" in TestClient(app).get("/").text
+    client.post(f"/parent/approve-completion/{late}")
+    assert earned(b) == [5] and badge_count(b) == 0  # closed once solved
+    with _db() as db:  # counts for Champion, not for Reader
+        rows = db.execute(select(models.ChoreCompletion).where(models.ChoreCompletion.kid_id == a)).scalars().all()
+        start, end = achievements.week_bounds()
+        assert achievements.week_points(rows, start, end, start) == 22
+        assert achievements.week_points(rows, start, end, start, quiz_only=True) == 0
+
+    # The bonus follows a correction; undo takes everything back and reopens it
+    client.post(f"/parent/adjust-completion/{first}", data={"new_points": "5"})
+    assert earned(a) == [4, 5, 10]
+    client.post(f"/parent/undo-completion/{first}")
+    assert earned(a) == [4] and badge_count(a) == 0 and note() == "They drift."
+
+    # Solved again (by a direct award), then a second riddle: the badge counts up
+    client.post("/parent/complete-chore", data={"kid_id": a, "chore_id": chore_id})
+    client.post("/parent/banner", data={"banner": note().replace("\n", "\r\n"), "riddle_chore_id": other_id, "riddle_multiplier": "2"})
+    assert note() == "They drift."
+    client.post("/parent/complete-chore", data={"kid_id": a, "chore_id": other_id})
+    assert badge_count(a) == 2 and earned(a) == [4, 4, 4, 5, 10]
+    assert "×2" in TestClient(app).get(f"/kid/{a}").text
+
+    # A plain note ends the riddle
+    client.post("/parent/banner", data={"banner": "New", "riddle_chore_id": chore_id})
+    client.post("/parent/banner", data={"banner": "Just a note"})
+    client.post("/parent/complete-chore", data={"kid_id": b, "chore_id": chore_id})
+    assert badge_count(b) == 0 and note() == "Just a note"
+    client.post("/parent/banner", data={"clear": "1"})
+
+
 def test_templates_have_no_inline_scripts():
     """The Content-Security-Policy blocks them, so they would silently do nothing."""
     import re

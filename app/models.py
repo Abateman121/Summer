@@ -499,7 +499,7 @@ class QuizFlag(Base):
 class KidBadge(Base):
     """A badge a kid has earned (v0.11.0). One-time badges have period "";
     weekly badges have the week's Monday ("2026-12-14") so they can be earned
-    again each week. `points` is the reward paid (see app/badges.py)."""
+    again each week; Riddle Breaker has "r<riddle id>". `points` is the reward paid (see app/badges.py)."""
 
     __tablename__ = "kid_badges"
     __table_args__ = (UniqueConstraint("kid_id", "badge_key", "period"),)
@@ -513,6 +513,28 @@ class KidBadge(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
 
     kid: Mapped[Kid] = relationship()
+
+
+class Riddle(Base):
+    """A home page note that hides a chore (v0.16.0, see app/riddles.py).
+
+    status: open -> solved (first approved kid) -> closed (note replaced or
+    removed). `completion_id` is the chore that solved it, `bonus_id` the
+    completion that pays the extra points."""
+
+    __tablename__ = "riddles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    chore_id: Mapped[int] = mapped_column(ForeignKey("chores.id", ondelete="CASCADE"), nullable=False)
+    multiplier: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(8), default="open", nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+    solved_at: Mapped[datetime | None] = mapped_column(DateTime)
+    kid_id: Mapped[int | None] = mapped_column(ForeignKey("kids.id", ondelete="CASCADE"))
+    completion_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    bonus_id: Mapped[int | None] = mapped_column(Integer)
+
+    kid: Mapped[Kid | None] = relationship()
 
 
 class RequiredChore(Base):

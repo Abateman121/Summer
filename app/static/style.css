@@ -1531,3 +1531,20 @@ h1 { color: var(--text); }
   .tests-table .test-open { flex: 1 0 100%; padding-top: 6px; }
   .tests-table .test-open .btn { display: block; text-align: center; }
 }
+
+/* Riddle notes (v0.16.0) */
+.riddle-tag { display: block; margin-bottom: 8px; font-size: 0.85rem; font-weight: 700; opacity: 0.8; }
+.home-riddle { border-left-color: #7c3aed; }
+.riddle-fields { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 12px; margin: 8px 0; min-width: 0; }
+.riddle-fields legend { font-weight: 700; padding: 0 4px; }
+.riddle-fields .limit-row { flex-wrap: wrap; align-items: center; }
+.riddle-fields select {
+  flex: 1 1 200px; min-width: 0; font: inherit; padding: 10px 12px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border); background: var(--bg-card); color: var(--text);
+}
+.riddle-times { display: flex; align-items: center; gap: 6px; font-weight: 700; }
+.riddle-times input { flex: none; width: 72px; }
+.riddle-total { margin: 8px 0 0; font-weight: 700; }
+.riddle-total:empty { display: none; }
+.riddle-answer { font-weight: 700; color: var(--reward-dark); }
+:root[data-theme="dark"] .riddle-answer { color: var(--reward); }

@@ -91,7 +91,7 @@ def earned(completions, redemptions=(), quizzes=(), since=SINCE):
 
 
 def test_every_badge_has_a_reward_and_harder_pays_more():
-    assert len(a.BADGES) == 29 and all(b["points"] > 0 for b in a.BADGES)
+    assert len(a.BADGES) == 30 and all(b["points"] > 0 for b in a.BADGES if not b.get("repeat"))
     for group in (a._POINT_BADGES, a._CHORE_BADGES, a._STREAK_BADGES, a._BOOK_BADGES):
         pts = [a.BADGES_BY_KEY[k]["points"] for k, _ in group]
         assert pts == sorted(pts) and len(set(pts)) == len(pts)

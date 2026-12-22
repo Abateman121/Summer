@@ -46,7 +46,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.background import BackgroundTask
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import achievements, admin, ereader, logfile, models, notify, payday, reading, required
+from app import achievements, admin, ereader, logfile, models, notify, payday, reading, required, riddles
 from app import badges as badge_awards
 from app.auth import (
     SESSION_EPOCH_SETTING,
@@ -594,7 +594,8 @@ def home(request: Request, db: Session = Depends(get_db), board: str = "week") -
         request,
         "index.html",
         leaderboard=_leaderboard(db),
-        home_banner=notify.get_setting(db, HOME_BANNER_KEY),
+        home_banner=notify.get_setting(db, riddles.NOTE_KEY),
+        riddle=riddles.current(db),
         must_do_status=required.status(db, list(db.execute(select(models.Kid.id)).scalars())),
         all_time=all_time,
         top=_all_time_leaderboard(db) if all_time else None,
@@ -983,6 +984,7 @@ def parent_dashboard(request: Request, db: Session = Depends(get_db)) -> HTMLRes
         .where(models.RewardRedemption.status == models.STATUS_PENDING)
         .order_by(models.RewardRedemption.redeemed_at.asc())
     ).scalars().all()
+    riddle = riddles.open_riddle(db)
     return _render(
         request,
         "parent.html",
@@ -992,24 +994,55 @@ def parent_dashboard(request: Request, db: Session = Depends(get_db)) -> HTMLRes
         balances=_kid_balances(db),
         pending_completions=pending_completions,
         pending_redemptions=pending_redemptions,
-        home_banner=notify.get_setting(db, HOME_BANNER_KEY),
+        home_banner=notify.get_setting(db, riddles.NOTE_KEY),
+        riddle=riddle,
+        # Oldest first, so the first to send the answer is the one to approve.
+        riddle_first=next((c.id for c in pending_completions if riddle and c.chore_id == riddle.chore_id), None),
+        riddle_limits=(riddles.MIN_MULTIPLIER, riddles.MAX_MULTIPLIER, riddles.DEFAULT_MULTIPLIER),
     )
-
-
-HOME_BANNER_KEY = "home_banner"
 
 
 @app.post("/parent/banner", dependencies=[Depends(_require_parent_or_redirect)])
 def parent_banner(
     banner: Annotated[str, Form()] = "",
     clear: Annotated[str, Form()] = "",
+    riddle_chore_id: Annotated[str, Form()] = "",
+    riddle_multiplier: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
-    """Set or clear the note shown on the home page above the leaderboard."""
+    """Set or clear the note shown on the home page above the leaderboard.
+
+    With a chore picked, the note is a riddle (see app/riddles.py).
+    """
     text = "" if clear else banner.strip()[:500]
-    notify.set_setting(db, HOME_BANNER_KEY, text)
+    chore, multiplier = None, riddles.DEFAULT_MULTIPLIER
+    if text and riddle_chore_id.strip():
+        try:
+            chore = db.get(models.Chore, int(riddle_chore_id))
+            multiplier = int(riddle_multiplier.strip() or multiplier)
+        except ValueError:
+            return _redirect("/parent", error="The riddle's multiplier must be a whole number.")
+        if chore is None or not chore.is_active or chore.is_system:
+            return _redirect("/parent", error="That chore isn't available right now.")
+        if not riddles.MIN_MULTIPLIER <= multiplier <= riddles.MAX_MULTIPLIER:
+            return _redirect(
+                "/parent",
+                error=f"The riddle's multiplier must be {riddles.MIN_MULTIPLIER} to {riddles.MAX_MULTIPLIER}.",
+            )
+    riddles.save_note(db, text, chore, multiplier)
     db.commit()
+    if chore is not None:
+        return _redirect(
+            "/parent",
+            msg=f"🗝️ Riddle set: '{chore.name}' is worth {chore.points * multiplier} points to the first who solves it.",
+        )
     return _redirect("/parent", msg="Home page note updated." if text else "Home page note removed.")
+
+
+def _riddle_msg(db: Session, riddle: models.Riddle | None) -> str:
+    if riddle is None:
+        return ""
+    return f" 🗝️ Riddle solved: +{riddles.bonus_points(db, riddle)} bonus points and the Riddle Breaker badge!"
 
 
 def _daily_block(db: Session, kid: models.Kid, chore: models.Chore) -> str | None:
@@ -1066,17 +1099,19 @@ def parent_complete_chore(
     actual_points = (
         max(0, override_val) if override_val is not None else chore.points
     )
-    db.add(
-        models.ChoreCompletion(
-            kid_id=kid.id,
-            chore_id=chore.id,
-            points_earned=actual_points,
-            note=note.strip(),
-            status=models.STATUS_APPROVED,
-        )
+    completion = models.ChoreCompletion(
+        kid_id=kid.id,
+        chore_id=chore.id,
+        points_earned=actual_points,
+        completed_at=_utcnow(),
+        note=note.strip(),
+        status=models.STATUS_APPROVED,
     )
+    db.add(completion)
+    db.flush()
+    riddle = riddles.solve(db, completion)
     db.commit()
-    msg = f"🎉 {kid.name} earned {actual_points} points for '{chore.name}'!"
+    msg = f"🎉 {kid.name} earned {actual_points} points for '{chore.name}'!" + _riddle_msg(db, riddle)
     if override_val is not None and override_val != chore.points:
         msg += f" (override; default was {chore.points})"
     return _redirect("/parent", msg=msg)
@@ -1106,10 +1141,12 @@ def parent_undo_completion(completion_id: int, db: Session = Depends(get_db)) ->
     c.status = models.STATUS_DENIED
     c.denial_reason = "Undone by parent"
     c.points_earned = 0
+    riddle_undone = riddles.undo(db, c)
     db.commit()
     return _redirect(
         "/parent/history",
-        msg=f"↩️ Undid '{chore_name}' — points removed from {c.kid.name}.",
+        msg=f"↩️ Undid '{chore_name}' — points removed from {c.kid.name}."
+        + (" The riddle bonus and badge are gone too." if riddle_undone else ""),
     )
 
 
@@ -1363,8 +1400,9 @@ def parent_approve_completion(
     c.points_earned = actual_points
     c.completed_at = _utcnow()
     c.denial_reason = ""
+    riddle = riddles.solve(db, c)
     db.commit()
-    msg = f"🎉 {c.kid.name} earned {actual_points} points for '{chore.name}'!"
+    msg = f"🎉 {c.kid.name} earned {actual_points} points for '{chore.name}'!" + _riddle_msg(db, riddle)
     if override_val is not None and override_val != chore.points:
         msg += f" (override; default was {chore.points})"
     return _redirect("/parent", msg=msg)
@@ -1656,6 +1694,7 @@ def parent_adjust_completion(
         )
     old_val = c.points_earned or 0
     c.points_earned = new_val
+    riddles.adjust(db, c)
     db.commit()
     diff = new_val - old_val
     if diff == 0:
@@ -1926,6 +1965,7 @@ def parent_chores_delete(chore_id: int, db: Session = Depends(get_db)) -> Redire
             ),
         )
     name = chore.name
+    riddles.close(db, chore_id)
     db.delete(chore)
     db.commit()
     return _redirect("/parent/chores", msg=f"Removed chore '{name}'.")

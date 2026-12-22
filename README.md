@@ -45,12 +45,17 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
 
 ### Engagement
 - **Leaderboard** with medals (gold / silver / bronze) on the home page.
-- **29 badges**, each paying a small reward (harder = more): lifetime
+- **30 badges**, each paying a small reward (harder = more): lifetime
   points, chores done, streaks, busy days and weeks, reading quizzes, first
   reward. **Champion of the Week** and **Reader of the Week** are earned again
   every week when it resets. Earned badges are stored (kid_badges); rewards
   are approved entries of the hidden "Badge reward" chore and never count
   toward any badge. Only activity since the "badges_since" setting counts.
+- **Riddles** — pick a secret chore and a multiplier (×2 to ×10) with the home
+  page note. The first kid approved for that chore gets the extra points
+  ("Riddle bonus", counts for Champion of the Week) and the **Riddle Breaker**
+  badge, and the note gets "Solved" at the end. Kids never see the chore or
+  the multiplier before that; undoing the chore reopens the riddle.
 - **Day streak** — consecutive days with at least one chore completed.
 
 ### E-reader

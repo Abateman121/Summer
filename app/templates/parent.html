@@ -37,6 +37,19 @@
         <label for="home-banner">Shown on the home page above the leaderboard: a hot chore, a reminder or a quote.</label>
         <textarea name="banner" id="home-banner" rows="3" maxlength="500" placeholder="🔥 Hot chore: mowing the lawn is worth 30 points this week!">{{ home_banner }}</textarea>
       </div>
+      <fieldset class="riddle-fields" data-riddle>
+        <legend>🗝️ Make it a riddle (optional)</legend>
+        <p class="muted small">Pick the chore the note hints at. The kids don't see the chore or the multiplier. The first kid you approve for it gets the bonus and the Riddle Breaker badge, and the note is marked as solved.</p>
+        <div class="limit-row">
+          <select name="riddle_chore_id" aria-label="Secret chore">
+            <option value="">No riddle, just a note</option>
+            {% for c in active_chores %}<option value="{{ c.id }}" data-points="{{ c.points }}"{% if riddle and riddle.chore_id == c.id %} selected{% endif %}>{{ c.name }} — {{ c.points }} pts</option>
+            {% endfor %}
+          </select>
+          <label class="riddle-times">× <input type="number" name="riddle_multiplier" value="{{ riddle.multiplier if riddle else riddle_limits[2] }}" min="{{ riddle_limits[0] }}" max="{{ riddle_limits[1] }}" step="1" aria-label="Multiplier"></label>
+        </div>
+        <p class="riddle-total" data-riddle-total></p>
+      </fieldset>
       <div class="row-actions">
         <button type="submit" class="btn btn-primary">Save note</button>
         {% if home_banner %}<button type="submit" name="clear" value="1" class="btn btn-ghost">Remove note</button>{% endif %}
@@ -57,6 +70,7 @@
             <span class="pending-avatar">{{ c.kid.avatar_emoji }}</span>
             <span class="pending-name">{{ c.kid.name }}</span>
             <span class="pending-chore">{{ c.chore.name }} <span class="muted">({{ c.chore.points }} pts)</span></span>
+            {% if riddle and c.chore_id == riddle.chore_id %}<span class="riddle-answer">🗝️ {% if c.id == riddle_first %}Riddle answer! {{ c.chore.points }} × {{ riddle.multiplier }} = {{ c.chore.points * riddle.multiplier }} pts{% else %}Also solved the riddle, but sent it later{% endif %}</span>{% endif %}
             <span class="pending-when">{{ c.completed_at | humantime }}</span>
             {% if c.note %}<span class="pending-note">"{{ c.note }}"</span>{% endif %}
           </div>
