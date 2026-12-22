@@ -40,8 +40,8 @@
     });
   });
 
-  // Dark mode toggle. The inline script in base.html applies the persisted
-  // theme synchronously before paint; here we handle the click and persist.
+  // Dark mode toggle. theme.js applies the persisted theme
+  // synchronously before paint; here we handle the click and persist.
   var themeBtn = document.querySelector(".theme-toggle");
   if (themeBtn) {
     themeBtn.addEventListener("click", function () {
@@ -99,6 +99,42 @@
       }
     });
   });
+
+  // Small page actions. The Content-Security-Policy blocks inline handlers
+  // (onclick="..."), so templates mark elements with data attributes instead.
+  document.querySelectorAll("[data-print]").forEach(function (btn) {
+    btn.addEventListener("click", function () { window.print(); });
+  });
+  document.querySelectorAll("[data-select-all]").forEach(function (input) {
+    input.addEventListener("click", function () { input.select(); });
+  });
+  document.querySelectorAll("[data-autosubmit]").forEach(function (field) {
+    field.addEventListener("change", function () { field.form.submit(); });
+  });
+
+  // Quiz answers: one tap only. A double tap would otherwise land on the
+  // next question.
+  document.querySelectorAll("form[data-once]").forEach(function (f) {
+    f.addEventListener("submit", function () {
+      setTimeout(function () {
+        f.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
+      }, 0);
+    });
+  });
+
+  // Quiz start page: show the points for the kid being picked (their
+  // multiplier and level).
+  var pointsBadge = document.getElementById("points-badge");
+  var readers = document.querySelectorAll(".reader-option[data-points]");
+  if (pointsBadge && readers.length) {
+    var showPoints = function () {
+      readers.forEach(function (o) {
+        if (o.querySelector("input").checked) pointsBadge.textContent = o.dataset.points;
+      });
+    };
+    readers.forEach(function (o) { o.querySelector("input").addEventListener("change", showPoints); });
+    showPoints();
+  }
 
   // Copy buttons: <button data-copy-target="input-id">. navigator.clipboard
   // only exists on https/localhost, and Choremeleon is often opened over plain

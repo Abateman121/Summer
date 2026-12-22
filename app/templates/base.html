@@ -10,19 +10,8 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
   <meta name="apple-mobile-web-app-title" content="Choremeleon">
   <title>{% block title %}Choremeleon{% endblock %}</title>
-  <script>
-    // Apply persisted dark mode synchronously before paint to avoid a
-    // white flash. The toggle is in app.js; this only sets the attribute.
-    (function () {
-      try {
-        var t = localStorage.getItem("summer-theme");
-        if (t === "dark") {
-          document.documentElement.setAttribute("data-theme", "dark");
-        }
-      } catch (e) { /* localStorage may be unavailable */ }
-    })();
-  </script>
-  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/theme.js?v={{ app_version }}"></script>
+  <link rel="stylesheet" href="/static/style.css?v={{ app_version }}">
   {% block head_extra %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
@@ -78,6 +67,6 @@
     </a>
   </nav>
 
-  <script src="/static/app.js" defer></script>
+  <script src="/static/app.js?v={{ app_version }}" defer></script>
 </body>
 </html>

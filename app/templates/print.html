@@ -3,13 +3,14 @@
 <head>
   <meta charset="utf-8">
   <title>Choremeleon — {{ week_label() }} Summary</title>
-  <link rel="stylesheet" href="/static/style.css">
-  <link rel="stylesheet" href="/static/print.css">
+  <link rel="stylesheet" href="/static/style.css?v={{ app_version }}">
+  <link rel="stylesheet" href="/static/print.css?v={{ app_version }}">
+  <script src="/static/app.js?v={{ app_version }}" defer></script>
 </head>
 <body class="print-page">
   <header class="print-header">
     <h1>🦎 Choremeleon — {{ week_label() }}</h1>
-    <button class="print-button no-print" onclick="window.print()">🖨️ Print</button>
+    <button class="print-button no-print" data-print>🖨️ Print</button>
   </header>
 
   {% if not kids %}

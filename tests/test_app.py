@@ -687,6 +687,18 @@ def test_parent_history_shows_weekly_results(client):
     assert "Weekly results" not in client.get("/").text  # parents only
 
 
+def test_templates_have_no_inline_scripts():
+    """The Content-Security-Policy blocks them, so they would silently do nothing."""
+    import re
+    from pathlib import Path
+
+    for page in (Path(__file__).parent.parent / "app" / "templates").glob("*.html"):
+        html = page.read_text(encoding="utf-8")
+        for tag in re.findall(r"<script[^>]*>", html):
+            assert "src=" in tag or 'type="application/json"' in tag, (page.name, tag)
+        assert not re.search(r"\son[a-z]+\s*=\s*[\"']|javascript:", html), page.name
+
+
 def test_security_hardening(client):
     """v0.14.0 pentest fixes: headers, private docs, POST logout, revocable
     sessions, overflow ids, internet login cap, Secure cookie on https."""
@@ -697,6 +709,10 @@ def test_security_hardening(client):
     assert r.headers["x-frame-options"] == "SAMEORIGIN" and "frame-ancestors 'self'" in r.headers["content-security-policy"]
     embed = client.get("/embed/kids")
     assert "x-frame-options" not in embed.headers and "frame-ancestors" not in embed.headers["content-security-policy"]
+    assert "script-src 'self';" in r.headers["content-security-policy"] and "script-src 'self';" in embed.headers["content-security-policy"]
+    assert r.headers["cross-origin-opener-policy"] == r.headers["cross-origin-resource-policy"] == "same-origin"
+    icon = client.get("/static/icons/icon-192.png")
+    assert "cross-origin-resource-policy" not in embed.headers and "cross-origin-resource-policy" not in icon.headers
     assert client.get("/kid/99999999999999999999999").status_code == 404
     assert client.get("/redoc").status_code == 404
 

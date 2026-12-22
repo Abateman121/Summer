@@ -81,20 +81,4 @@
     </form>
   {% endif %}
 </section>
-
-<script>
-  // Show the points for the kid being picked (their multiplier and level).
-  (function () {
-    var badge = document.getElementById("points-badge");
-    var options = document.querySelectorAll(".reader-option[data-points]");
-    if (!badge || !options.length) return;
-    function update() {
-      options.forEach(function (o) {
-        if (o.querySelector("input").checked) badge.textContent = o.dataset.points;
-      });
-    }
-    options.forEach(function (o) { o.querySelector("input").addEventListener("change", update); });
-    update();
-  })();
-</script>
 {% endblock %}

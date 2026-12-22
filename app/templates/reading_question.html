@@ -26,16 +26,5 @@
 <p class="quiz-look"><a class="btn btn-ghost" href="/reading/read/{{ book.calibre_id }}?quiz={{ attempt.id }}">📖 Look in the book</a></p>
 {% endif %}
 
-<script src="/static/quizclock.js" data-clock="/reading/attempt/{{ attempt.id }}/clock?q={{ question.id }}" defer></script>
-
-<script>
-  // One tap only: a double tap would otherwise land on the next question.
-  document.querySelectorAll("form[data-once]").forEach(function (f) {
-    f.addEventListener("submit", function () {
-      setTimeout(function () {
-        f.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
-      }, 0);
-    });
-  });
-</script>
+<script src="/static/quizclock.js?v={{ app_version }}" data-clock="/reading/attempt/{{ attempt.id }}/clock?q={{ question.id }}" defer></script>
 {% endblock %}

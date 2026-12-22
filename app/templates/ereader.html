@@ -44,6 +44,6 @@
   <script type="application/json" id="er-setup">{{ setup|tojson }}</script>
   {% if not pdf %}<script src="/static/vendor/epub.min.js"></script>{% endif %}
   <script src="/static/ereader.js?v={{ app_version }}"></script>
-  {% if setup.clock %}<script src="/static/quizclock.js" data-clock="{{ setup.clock }}"></script>{% endif %}
+  {% if setup.clock %}<script src="/static/quizclock.js?v={{ app_version }}" data-clock="{{ setup.clock }}"></script>{% endif %}
 </body>
 </html>

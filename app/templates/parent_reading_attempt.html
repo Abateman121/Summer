@@ -41,7 +41,7 @@
 {% endfor %}
 
 <form method="post" action="/parent/reading/attempt/{{ attempt.id }}/delete" class="delete-form"
-      onsubmit="return confirm('Delete this quiz attempt? Its score and times are removed for good.');">
+      data-confirm="Delete this quiz attempt? Its score and times are removed for good.">
   <button type="submit" class="btn btn-danger">Delete this attempt</button>
 </form>
 

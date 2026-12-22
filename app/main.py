@@ -12,7 +12,9 @@ Sections below:
 """
 from __future__ import annotations
 
+import base64
 import csv
+import hashlib
 import io
 import logging
 import os
@@ -121,13 +123,22 @@ _SECURITY_HEADERS = {
     "Referrer-Policy": "same-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
 }
+# Only the app's own script files run, so code that ends up in a chore name or
+# note does nothing. Inline styles stay allowed: kid colors and progress bars
+# use them. The e-reader and /docs send their own policy.
+_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'"
+)
 # Pages may only be framed by the app itself (clickjacking); /embed/* are
 # read-only cards made for dashboards (Homepage), so they may be framed anywhere.
 _NO_FRAMING = {
     "X-Frame-Options": "SAMEORIGIN",
-    "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+    "Content-Security-Policy": _CSP + "; frame-ancestors 'self'",
+    "Cross-Origin-Opener-Policy": "same-origin",
 }
-_EMBED_CSP = "object-src 'none'; base-uri 'self'"
+# Dashboards load these from their own address.
+_SHARED_PATHS = ("/embed/", "/static/icons/")
 
 
 @app.middleware("http")
@@ -136,10 +147,12 @@ async def security_headers(request: Request, call_next):
     for name, value in _SECURITY_HEADERS.items():
         response.headers.setdefault(name, value)
     if request.url.path.startswith("/embed/"):
-        response.headers.setdefault("Content-Security-Policy", _EMBED_CSP)
+        response.headers.setdefault("Content-Security-Policy", _CSP)
     else:
         for name, value in _NO_FRAMING.items():
             response.headers.setdefault(name, value)
+    if not request.url.path.startswith(_SHARED_PATHS):
+        response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
     return response
 
 
@@ -930,7 +943,17 @@ def openapi_schema() -> JSONResponse:
 @app.get("/docs", include_in_schema=False, dependencies=[Depends(_require_parent_or_redirect)])
 def api_docs() -> HTMLResponse:
     """Interactive API docs, for a logged-in parent only."""
-    return get_swagger_ui_html(openapi_url="/openapi.json", title="Choremeleon API")
+    page = get_swagger_ui_html(openapi_url="/openapi.json", title="Choremeleon API",
+                               swagger_favicon_url="/static/icons/favicon-32.png")
+    # Swagger UI comes from a CDN and starts with one inline script, allowed by its hash.
+    inline = re.search(rb"<script>(.*?)</script>", page.body, re.S).group(1)
+    digest = base64.b64encode(hashlib.sha256(inline).digest()).decode()
+    page.headers["Content-Security-Policy"] = (
+        f"default-src 'self'; script-src https://cdn.jsdelivr.net 'sha256-{digest}'; "
+        "style-src https://cdn.jsdelivr.net 'unsafe-inline'; img-src 'self' data:; "
+        "object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+    )
+    return page
 
 
 @app.post("/parent/logout-everywhere", dependencies=[Depends(_require_parent_or_redirect)])

@@ -88,7 +88,8 @@ tests/             # pytest: unit (achievements, auth) + end-to-end (test_app)
 
 9. **API keys.** `api_keys.scope` is "read" or "parent". `_require_parent_or_redirect` accepts the parent PIN session or a "parent" key (read keys 403, bad keys 401); with a key, a 303 + flash from a parent route becomes JSON in the http middleware (`_redirect_as_json`). New parent routes therefore get API access for free: always use that dependency and `_redirect`. Only the admin creates "parent" keys.
 
-10. **Time math is timezone-aware.** `achievements._local_tz()` resolves
+10. **No inline scripts.** The Content-Security-Policy (`_CSP` in `main.py`) only runs files from `/static`: no `<script>` blocks, no `onclick="..."`. Mark elements with data attributes and handle them in `app.js` (`data-print`, `data-confirm`, `data-autosubmit`, ...). A test checks the templates.
+11. **Time math is timezone-aware.** `achievements._local_tz()` resolves
    `TZ` env var. Streaks are calculated in local days. UTC is the storage
    format; conversion happens at the boundary.
 
