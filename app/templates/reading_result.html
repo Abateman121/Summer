@@ -8,6 +8,9 @@
   <p class="quiz-score">{{ attempt.correct }} / {{ attempt.total }} <span>({{ attempt.percent }}%)</span></p>
   <p class="muted">{{ book.title }} · ⏱️ {{ fmt_seconds(attempt.seconds) }}</p>
   {% if attempt.points_held %}
+    {% if must_dos %}
+      {% with held_title = "No points yet, " ~ attempt.kid.name ~ "!", held_text = "Your quiz is saved, but your points are on hold until you finish your must-dos:", held_left = must_dos %}{% include "_held_popup.html" %}{% endwith %}
+    {% endif %}
     <p class="quiz-held">⏳ Your points are waiting! Finish today's must-dos to get them{% if must_dos %}: {% for c in must_dos %}{{ c.emoji }} {{ c.name }}{{ ", " if not loop.last }}{% endfor %}{% endif %}.</p>
     <p class="muted small"><a href="/kid/{{ attempt.kid.id }}">Go to your page to tick them off →</a></p>
   {% elif attempt.points_awarded %}

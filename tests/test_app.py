@@ -594,7 +594,8 @@ def test_must_dos_gate_points_until_done(client):
     with _db() as db:
         a = db.get(models.QuizAttempt, attempt_id)
         assert a.points_held and a.points_awarded == 0
-    assert "points are waiting" in reader.get(f"/reading/attempt/{attempt_id}").text
+    page = reader.get(f"/reading/attempt/{attempt_id}").text
+    assert "points are waiting" in page and "data-held-popup" in page
 
     # Kid ticks one (no PIN needed: KID_PIN_REQUIRED is off in tests), parent ticks the other
     r = client.post(f"/kid/{kid_id}/must-do", data={"required_ids": [bed]}, follow_redirects=False)
@@ -913,7 +914,9 @@ def test_chore_sent_before_must_dos_waits(client, monkeypatch):
     assert "is+saved" in send(daily_id)
     assert "already+did" in send(daily_id)
     assert [r[1] for r in rows()] == ["waiting", "waiting"] and alerts == []
-    assert "Saved, waiting for your must-dos" in client.get(f"/kid/{kid_id}").text
+    page = client.get(f"/kid/{kid_id}")
+    assert "Saved, waiting for your must-dos" in page.text and "data-held-popup" not in page.text
+    assert "data-held-popup" in client.get(f"/kid/{kid_id}?held=1").text  # where sending a chore lands
     assert "Early bike ride" not in client.get("/parent").text.split("Pending chore approvals")[-1].split("</section>")[0] \
         or "Pending chore approvals" not in client.get("/parent").text
     assert "waiting for must-dos" in client.get("/parent/history").text

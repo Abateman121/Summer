@@ -1,0 +1,12 @@
+{# Stays until OK is pressed. Needs held_title, held_text and held_left (must-dos). #}
+<dialog class="held-popup" data-held-popup aria-labelledby="held-title" aria-describedby="held-text">
+  <div class="held-popup-emoji" aria-hidden="true">✋</div>
+  <h2 id="held-title">{{ held_title }}</h2>
+  <p id="held-text">{{ held_text }}</p>
+  <ul>
+    {% for c in held_left %}<li>{{ c.emoji }} {{ c.name }}</li>
+    {% endfor %}
+  </ul>
+  <p class="held-popup-warn">Finish them today, or the points are lost!</p>
+  <form method="dialog"><button type="submit" class="btn btn-primary btn-large">OK</button></form>
+</dialog>

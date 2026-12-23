@@ -26,6 +26,9 @@
 
 {% if must_dos %}
 {% set left = must_dos|rejectattr(1)|list %}
+{% if left and waiting_chores and request.query_params.get("held") %}
+  {% with held_title = "No points yet, " ~ kid.name ~ "!", held_text = "Your chore is saved, but your points are on hold until you finish your must-dos:", held_left = left|map(attribute=0)|list %}{% include "_held_popup.html" %}{% endwith %}
+{% endif %}
 <section class="card must-dos {{ 'must-dos-done' if not left else '' }}">
   <h2 class="section-title">✅ Today's must-dos {{ must_dos|selectattr(1)|list|length }}/{{ must_dos|length }}</h2>
   {% if left %}

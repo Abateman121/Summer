@@ -58,6 +58,9 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
   ("Riddle bonus", counts for Champion of the Week) and the **Riddle Breaker**
   badge, and the note gets "Solved" at the end. Kids never see the chore or
   the multiplier before that; undoing the chore reopens the riddle.
+- **Points on hold** — a kid who sends a chore or finishes a quiz before
+  today's must-dos are done gets a popup listing what's left, which stays
+  until they press OK.
 - **Day streak** — consecutive days with at least one chore completed.
 
 ### E-reader

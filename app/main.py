@@ -1290,7 +1290,7 @@ def kid_request_chore(
     ready = required.gate_open(db, kid.id)
     if not ready and any(c.chore_id == chore.id for c in required.waiting_chores(db, kid.id)):
         return _redirect(
-            f"/kid/{kid_id}", error=f"'{chore.name}' is already saved. Finish your must-dos to send it."
+            f"/kid/{kid_id}?held=1", error=f"'{chore.name}' is already saved. Finish your must-dos to send it."
         )
     db.add(
         models.ChoreCompletion(
@@ -1303,7 +1303,7 @@ def kid_request_chore(
     )
     db.commit()
     if not ready:
-        return _redirect(f"/kid/{kid_id}", msg=required.waiting_message(db, kid, chore.name))
+        return _redirect(f"/kid/{kid_id}?held=1", msg=required.waiting_message(db, kid, chore.name))
     _alert(background, request, kid, chore.name, "chore")
     return _redirect(
         f"/kid/{kid_id}",

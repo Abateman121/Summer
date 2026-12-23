@@ -179,3 +179,17 @@ document.querySelectorAll("[data-riddle]").forEach((box) => {
   times.addEventListener("input", show);
   show();
 });
+
+// Points on hold: a popup the kid has to answer with OK (messages fade away
+// by themselves and were missed). Escape doesn't close it.
+document.querySelectorAll("[data-held-popup]").forEach((popup) => {
+  popup.addEventListener("cancel", (e) => e.preventDefault());
+  popup.addEventListener("close", () => {
+    // So a reload doesn't show it again.
+    const url = new URL(window.location.href);
+    url.searchParams.delete("held");
+    window.history.replaceState(null, "", url);
+  });
+  if (popup.showModal) popup.showModal();
+  else popup.setAttribute("open", "");
+});
