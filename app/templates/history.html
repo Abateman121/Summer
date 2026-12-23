@@ -57,13 +57,14 @@
       </thead>
       <tbody>
         {% for c in completions %}
-          <tr class="{% if c.status == 'denied' %}history-row-denied{% elif c.status == 'pending' %}history-row-pending{% endif %}">
+          <tr class="{% if c.status == 'denied' %}history-row-denied{% elif c.status in ('pending', 'waiting') %}history-row-pending{% endif %}">
             <td class="when">{{ c.completed_at | humantime }}</td>
             <td>{{ kids[c.kid_id].avatar_emoji }} {{ kids[c.kid_id].name }}</td>
             <td>{{ c.chore.name }}</td>
             <td>
               {% if c.status == 'approved' %}<span class="status-tag status-approved">approved</span>
               {% elif c.status == 'pending' %}<span class="status-tag status-pending">pending</span>
+              {% elif c.status == 'waiting' %}<span class="status-tag status-pending">waiting for must-dos</span>
               {% else %}<span class="status-tag status-denied">denied</span>{% endif %}
               {% if c.denial_reason %}<div class="muted small">{{ c.denial_reason }}</div>{% endif %}
             </td>

@@ -585,9 +585,9 @@ def test_must_dos_gate_points_until_done(client):
     assert "Today's must-dos" in home and "0/2 done" in home and "Must-dos left" not in home
     assert "Must-dos left (0/2 done)" in client.get("/embed/kids").text and "Make bed" in client.get("/embed/kids").text
 
-    # Chore requests are blocked and say what's left
+    # Chore requests are saved and say what's left
     r = client.post(f"/kid/{kid_id}/request-chore", data={"chore_id": chore_id}, follow_redirects=False)
-    assert "must-do" in r.headers["location"] and "Make+bed" in r.headers["location"]
+    assert "is+saved" in r.headers["location"] and "Make+bed" in r.headers["location"]
     # Quiz points are held
     reader = TestClient(app)
     attempt_id, _ = _take(reader, book_id, [0] * 5, kid_id, "5555")
@@ -838,6 +838,83 @@ def test_security_hardening(client):
     assert "secure" in r.headers["set-cookie"].lower()
     r = TestClient(app).post("/login", data={"pin": "2468", "next": "/parent"}, follow_redirects=False)
     assert "secure" not in r.headers["set-cookie"].lower()
+
+
+def test_chore_sent_before_must_dos_waits(client, monkeypatch):
+    from datetime import timedelta
+
+    from app import notify, required
+
+    alerts = []
+    monkeypatch.setattr(notify, "alert_new_request", lambda *a: alerts.append(a[:3]))
+    with _db() as db:
+        kid = models.Kid(name="Early Bird")
+        bike = models.Chore(name="Early bike ride", points=20)
+        daily = models.Chore(name="Early daily", points=5, is_daily=True)
+        db.add_all([kid, bike, daily])
+        db.flush()
+        must = models.RequiredChore(kid_id=kid.id, name="Dust", emoji="✨", days="0123456")
+        db.add(must)
+        db.commit()
+        kid_id, bike_id, daily_id, must_id = kid.id, bike.id, daily.id, must.id
+
+    def rows():
+        with _db() as db:
+            return [(c.chore_id, c.status, c.denial_reason) for c in db.execute(
+                select(models.ChoreCompletion)
+                .where(models.ChoreCompletion.kid_id == kid_id, models.ChoreCompletion.chore_id.in_([bike_id, daily_id]))
+                .order_by(models.ChoreCompletion.id)).scalars()]
+
+    def send(chore_id):
+        return client.post(f"/kid/{kid_id}/request-chore", data={"chore_id": chore_id},
+                           follow_redirects=False).headers["location"]
+
+    # Saved, no alert, not in the approval list, and can't be sent twice or approved early
+    assert "is+saved" in send(bike_id)
+    assert "already+saved" in send(bike_id)
+    assert "is+saved" in send(daily_id)
+    assert "already+did" in send(daily_id)
+    assert [r[1] for r in rows()] == ["waiting", "waiting"] and alerts == []
+    assert "Saved, waiting for your must-dos" in client.get(f"/kid/{kid_id}").text
+    assert "Early bike ride" not in client.get("/parent").text.split("Pending chore approvals")[-1].split("</section>")[0] \
+        or "Pending chore approvals" not in client.get("/parent").text
+    assert "waiting for must-dos" in client.get("/parent/history").text
+    with _db() as db:
+        first = db.execute(select(models.ChoreCompletion.id).where(models.ChoreCompletion.kid_id == kid_id)
+                           .order_by(models.ChoreCompletion.id)).scalars().first()
+    r = client.post(f"/parent/approve-completion/{first}", follow_redirects=False)
+    assert "Already+handled" in r.headers["location"]
+    notify.waiting_tick()  # the background check leaves them alone while must-dos are open
+    assert [r[1] for r in rows()] == ["waiting", "waiting"]
+
+    # The last must-do sends both to the parent, with one alert each
+    r = client.post(f"/kid/{kid_id}/must-do", data={"required_ids": [must_id]}, follow_redirects=False)
+    assert "Sent+for+approval" in r.headers["location"]
+    assert [r[1] for r in rows()] == ["pending", "pending"]
+    assert alerts == [("Early Bird", "Early bike ride", "chore"), ("Early Bird", "Early daily", "chore")]
+    notify.waiting_tick()
+    assert len(alerts) == 2
+    client.post(f"/parent/approve-completion/{first}")
+    with _db() as db:
+        assert db.get(models.ChoreCompletion, first).points_earned == 20
+
+    # Must-dos not finished by the end of the day: dropped with a reason, no alert
+    client.post(f"/parent/must-dos/{must_id}/toggle")
+    send(bike_id)
+    with _db() as db:
+        late = db.execute(select(models.ChoreCompletion).where(
+            models.ChoreCompletion.kid_id == kid_id, models.ChoreCompletion.status == "waiting")).scalar_one()
+        late.completed_at -= timedelta(days=1)
+        db.commit()
+    client.post(f"/parent/must-dos/{must_id}/toggle")
+    assert rows()[-1] == (bike_id, "denied", required.MISSED_REASON) and len(alerts) == 2
+
+    # Removing the last must-do also opens the gate: the background check sends it
+    client.post(f"/parent/must-dos/{must_id}/toggle")
+    send(bike_id)
+    client.post(f"/parent/must-dos/{must_id}/delete")
+    notify.waiting_tick()
+    assert rows()[-1][1] == "pending" and len(alerts) == 3
 
 
 def test_must_dos_done_alerts_parent_once(client, monkeypatch):

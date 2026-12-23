@@ -24,9 +24,10 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
 ### Must-do chores
 - **Parent → Must-dos:** everyday chores per kid and weekday (no points).
   Kids tick them on their page; parents can tick or untick for them.
-- Until all of today's must-dos are ticked, a kid **can't submit chores for
-  points** and **reading quiz points are held** (paid when the last one is
-  ticked that day). Days without must-dos have no gate; parent awards are
+- Until all of today's must-dos are ticked, **chores a kid sends are saved** and
+  **reading quiz points are held**. When the last one is ticked that day, the
+  saved chores go to the parent for approval and the quiz points are paid.
+  Saved chores are dropped at the end of the day, and the history says why. Days without must-dos have no gate; parent awards are
   never blocked. Home page cards show today's progress.
 
 ### Kid-driven flow (parent-approved)

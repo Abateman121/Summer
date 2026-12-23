@@ -29,7 +29,7 @@
 <section class="card must-dos {{ 'must-dos-done' if not left else '' }}">
   <h2 class="section-title">✅ Today's must-dos {{ must_dos|selectattr(1)|list|length }}/{{ must_dos|length }}</h2>
   {% if left %}
-    <p class="muted small">Finish these first. Until they're all ticked you can't earn points today (quiz points wait for you).</p>
+    <p class="muted small">Finish these first. Chores you send and quiz points wait until they're all ticked. Don't leave them for tomorrow, or they're lost!</p>
     <form method="post" action="/kid/{{ kid.id }}/must-do" class="must-do-form">
       <ul class="must-do-list">
         {% for c, done in must_dos %}
@@ -52,6 +52,9 @@
     </form>
   {% else %}
     <p>🎉 All done for today! Every point you earn now counts.</p>
+  {% endif %}
+  {% if waiting_chores %}
+    <p class="small"><strong>⏳ Saved, waiting for your must-dos:</strong> {{ waiting_chores|map(attribute='chore.name')|join(', ') }}</p>
   {% endif %}
 </section>
 {% endif %}
@@ -200,13 +203,13 @@
     <ul class="timeline">
       {% for transaction in point_history %}
         <li class="timeline-item
-                   {%- if transaction.status == 'pending' %} timeline-pending
+                   {%- if transaction.status in ('pending', 'waiting') %} timeline-pending
                    {%- elif transaction.status == 'denied' %} timeline-denied
                    {%- elif transaction.type == 'chore' %} timeline-earn
                    {%- elif transaction.type == 'reward' %} timeline-spend
                    {%- elif transaction.type == 'deduction' %} timeline-deduction{% endif %}">
           <span class="timeline-emoji">
-            {%- if transaction.status == 'pending' %}⏳
+            {%- if transaction.status in ('pending', 'waiting') %}⏳
             {%- elif transaction.status == 'denied' %}✗
             {%- elif transaction.type == 'chore' %}✨
             {%- elif transaction.type == 'reward' %}{% if transaction.points >= 0 %}{{ transaction.reward.emoji if transaction.reward else '🎁' }}{% else %}{{ transaction.reward.emoji if transaction.reward else '🎁' }}{% endif %}

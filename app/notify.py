@@ -417,6 +417,10 @@ class DigestScheduler:
                 badge_tick()
             except Exception:  # noqa: BLE001 - keep the scheduler alive
                 log.exception("badge tick failed")
+            try:
+                waiting_tick()
+            except Exception:  # noqa: BLE001 - keep the scheduler alive
+                log.exception("waiting chores tick failed")
 
 
 def badge_tick() -> None:
@@ -429,6 +433,20 @@ def badge_tick() -> None:
         payday.settle(db)
     finally:
         db.close()
+
+
+def waiting_tick() -> None:
+    """Drop saved chores from earlier days, and release any whose must-dos are
+    done some other way (e.g. a parent removed the last one)."""
+    from app import required  # local import: required imports this module
+
+    db = SessionLocal()
+    try:
+        released = required.release_waiting(db)
+    finally:
+        db.close()
+    for kid_name, chore_name in released:
+        alert_new_request(kid_name, chore_name, "chore")
 
 
 def recent_email_log(db: Session, category: str = "", limit: int = 100) -> list[models.EmailLog]:

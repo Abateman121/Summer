@@ -3,9 +3,10 @@ they can earn points that day.
 
 A parent sets, per kid, which must-dos apply on which weekdays (no points).
 The kid ticks them off on their page. Until every must-do for today is
-ticked ("the gate"), the kid can't submit chores for points and reading quiz
-points are held; held quiz points are paid when the last must-do is ticked
-that same day (see reading.release_held_points). Days without must-dos have
+ticked ("the gate"), chores the kid sends are saved as `waiting` and reading
+quiz points are held. When the last must-do is ticked that same day, saved
+chores go to the parent for approval (see release_waiting) and held quiz
+points are paid (see reading.release_held_points). Days without must-dos have
 no gate, and parent awards are never blocked.
 
 Kid routes live on `router`; parent routes on `parent_router`, which main.py
@@ -18,7 +19,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app import achievements, models, notify, payday
@@ -27,6 +28,9 @@ from app.web import base_url, redirect, render, templates
 
 router = APIRouter()
 parent_router = APIRouter()
+
+# Shown in the kid's history when a saved chore runs out at the end of the day.
+MISSED_REASON = "Must-dos weren't finished that day"
 
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
@@ -81,10 +85,49 @@ def gate_open(db: Session, kid_id: int) -> bool:
     return not still_to_do(db, kid_id)
 
 
-def gate_message(db: Session, kid: models.Kid) -> str:
+def waiting_message(db: Session, kid: models.Kid, chore_name: str) -> str:
     left = still_to_do(db, kid.id)
     names = ", ".join(f"{c.emoji} {c.name}" for c in left)
-    return f"Finish your must-do chores first: {names}"
+    return f"⏳ '{chore_name}' is saved. Finish your must-dos today and it goes to your parent. Still to do: {names}"
+
+
+def waiting_chores(db: Session, kid_id: int) -> list[models.ChoreCompletion]:
+    """Chores the kid sent today that wait for the must-dos."""
+    C = models.ChoreCompletion
+    return list(db.execute(
+        select(C).options(selectinload(C.chore))
+        .where(C.kid_id == kid_id, C.status == models.STATUS_WAITING, C.completed_at >= achievements.day_bounds()[0])
+        .order_by(C.completed_at)
+    ).scalars())
+
+
+def release_waiting(db: Session, kid_id: int | None = None) -> list[tuple[str, str]]:
+    """Send saved chores to the parent once the kid's must-dos are done.
+
+    Saved chores from an earlier day are denied instead. Returns (kid name,
+    chore name) for each chore released, so the caller can alert the parent.
+    Commits. Each row is claimed with a conditional update, so a kid's tick
+    and the background check can't both release (and alert) the same chore.
+    """
+    C = models.ChoreCompletion
+    start, _ = achievements.day_bounds()
+    query = select(C).options(selectinload(C.chore), selectinload(C.kid)).where(C.status == models.STATUS_WAITING)
+    if kid_id is not None:
+        query = query.where(C.kid_id == kid_id)
+    released = []
+    for c in db.execute(query.order_by(C.completed_at)).scalars().all():
+        if achievements._utc(c.completed_at) < start:
+            values = {"status": models.STATUS_DENIED, "denial_reason": MISSED_REASON}
+        elif gate_open(db, c.kid_id):
+            values = {"status": models.STATUS_PENDING}
+        else:
+            continue
+        names = (c.kid.name, c.chore.name)
+        claimed = db.execute(update(C).where(C.id == c.id, C.status == models.STATUS_WAITING).values(**values))
+        if claimed.rowcount and values["status"] == models.STATUS_PENDING:
+            released.append(names)
+    db.commit()
+    return released
 
 
 def status(db: Session, kid_ids: list[int]) -> dict[int, dict]:
@@ -122,8 +165,9 @@ def tick(db: Session, chore: models.RequiredChore, by_parent: bool = False) -> b
     return True
 
 
-def _after_ticks(db: Session, kid: models.Kid) -> str:
-    """Once the gate opens, pay held quiz points. Returns a message for the kid."""
+def _after_ticks(db: Session, kid: models.Kid, background: BackgroundTasks, request: Request) -> str:
+    """Once the gate opens, pay held quiz points and send saved chores to the
+    parent. Returns a message for the kid."""
     if not gate_open(db, kid.id):
         return ""
     from app import badges, reading  # local import: reading imports this module
@@ -132,6 +176,11 @@ def _after_ticks(db: Session, kid: models.Kid) -> str:
     db.commit()
     badges.sync_all(db)
     extra = f" Your held quiz points (+{paid}) were added." if paid else ""
+    sent = release_waiting(db, kid.id)
+    for kid_name, chore_name in sent:
+        background.add_task(notify.alert_new_request, kid_name, chore_name, "chore", base_url(request))
+    if sent:
+        extra += f" Sent for approval: {', '.join(name for _, name in sent)}."
     return f"🎉 All must-dos done! You can earn points today.{extra}"
 
 
@@ -170,7 +219,7 @@ def kid_tick_must_dos(
     db.commit()
     if not ticked:
         return redirect(back, error="Those must-dos were already ticked.")
-    done_msg = _after_ticks(db, kid)
+    done_msg = _after_ticks(db, kid, background, request)
     left = still_to_do(db, kid.id)
     if not left:
         # The kid just finished the day (parent ticks never alert)
@@ -265,7 +314,9 @@ def parent_must_dos_delete(chore_id: int, db: Session = Depends(get_db)) -> Redi
 
 
 @parent_router.post("/parent/must-dos/{chore_id}/toggle")
-def parent_must_dos_toggle(chore_id: int, db: Session = Depends(get_db)) -> RedirectResponse:
+def parent_must_dos_toggle(
+    chore_id: int, request: Request, background: BackgroundTasks, db: Session = Depends(get_db)
+) -> RedirectResponse:
     """Parent ticks (or unticks) a must-do for today on the kid's behalf."""
     chore = db.get(models.RequiredChore, chore_id)
     if chore is None:
@@ -279,5 +330,5 @@ def parent_must_dos_toggle(chore_id: int, db: Session = Depends(get_db)) -> Redi
         return redirect("/parent/must-dos", msg=f"Unticked '{chore.name}' for {chore.kid.name}.")
     tick(db, chore, by_parent=True)
     db.commit()
-    msg = _after_ticks(db, chore.kid) or f"Ticked '{chore.name}' for {chore.kid.name}."
+    msg = _after_ticks(db, chore.kid, background, request) or f"Ticked '{chore.name}' for {chore.kid.name}."
     return redirect("/parent/must-dos", msg=msg)

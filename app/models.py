@@ -119,7 +119,9 @@ class Reward(Base):
 STATUS_PENDING = "pending"
 STATUS_APPROVED = "approved"
 STATUS_DENIED = "denied"
-COMPLETION_STATUSES = (STATUS_PENDING, STATUS_APPROVED, STATUS_DENIED)
+# A chore sent before the kid's must-dos were done; see required.release_waiting.
+STATUS_WAITING = "waiting"
+COMPLETION_STATUSES = (STATUS_PENDING, STATUS_APPROVED, STATUS_DENIED, STATUS_WAITING)
 
 
 class ChoreCompletion(Base):

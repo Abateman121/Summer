@@ -541,7 +541,7 @@ def _kid_pin_error(kid: models.Kid, given: str) -> str | None:
 
 
 def _daily_done_today(db: Session, kid_id: int) -> set[int]:
-    """IDs of daily chores this kid already logged today (pending or approved)."""
+    """IDs of daily chores this kid already logged today (saved, pending or approved)."""
     start, end = achievements.day_bounds()
     C = models.ChoreCompletion
     return set(
@@ -550,7 +550,7 @@ def _daily_done_today(db: Session, kid_id: int) -> set[int]:
             .join(models.Chore, models.Chore.id == C.chore_id)
             .where(C.kid_id == kid_id)
             .where(models.Chore.is_daily.is_(True))
-            .where(C.status.in_((models.STATUS_PENDING, models.STATUS_APPROVED)))
+            .where(C.status.in_((models.STATUS_WAITING, models.STATUS_PENDING, models.STATUS_APPROVED)))
             .where(C.completed_at >= start, C.completed_at < end)
         ).scalars().all()
     )
@@ -725,6 +725,7 @@ def kid_detail(kid_id: int, request: Request, db: Session = Depends(get_db)) -> 
         streak=streak,
         badges=badges,
         must_dos=required.todays_list(db, kid.id),
+        waiting_chores=required.waiting_chores(db, kid.id),
         payday_status=payday.kid_progress(db, kid),
         lifetime_earned=achievements.compute_lifetime_earned(completions),
         this_week=this_week,
@@ -1264,16 +1265,14 @@ def kid_request_chore(
     """Kid-facing: log a pending chore completion for a parent to approve.
 
     If KID_PIN_REQUIRED is set, the kid must enter their personal PIN.
-    The completion lands with `status='pending'` and `points_earned=0`.
+    The completion lands with `status='pending'` and `points_earned=0`, or
+    `status='waiting'` while today's must-dos aren't done.
     A parent then approves from `/parent`, where they can also override
     the chore's default points to reward extra effort.
     """
     kid = db.get(models.Kid, kid_id)
     if not kid:
         return _redirect("/", error="Unknown kid.")
-
-    if not required.gate_open(db, kid.id):
-        return _redirect(f"/kid/{kid_id}", error=required.gate_message(db, kid))
 
     pin_error = _kid_pin_error(kid, kid_pin)
     if pin_error:
@@ -1286,16 +1285,23 @@ def kid_request_chore(
         )
     if chore.is_daily and chore.id in _daily_done_today(db, kid.id):
         return _redirect(f"/kid/{kid_id}", error=f"You already did '{chore.name}' today. It's a daily chore!")
+    ready = required.gate_open(db, kid.id)
+    if not ready and any(c.chore_id == chore.id for c in required.waiting_chores(db, kid.id)):
+        return _redirect(
+            f"/kid/{kid_id}", error=f"'{chore.name}' is already saved. Finish your must-dos to send it."
+        )
     db.add(
         models.ChoreCompletion(
             kid_id=kid.id,
             chore_id=chore.id,
             points_earned=0,  # real value is captured on approval
             note=note.strip(),
-            status=models.STATUS_PENDING,
+            status=models.STATUS_PENDING if ready else models.STATUS_WAITING,
         )
     )
     db.commit()
+    if not ready:
+        return _redirect(f"/kid/{kid_id}", msg=required.waiting_message(db, kid, chore.name))
     _alert(background, request, kid, chore.name, "chore")
     return _redirect(
         f"/kid/{kid_id}",
