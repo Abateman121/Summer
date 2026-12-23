@@ -25,12 +25,28 @@ log = logging.getLogger("summer.riddles")
 NOTE_KEY = "home_banner"
 BADGE_KEY = "riddle_breaker"
 DEFAULT_MULTIPLIER = 3
-MIN_MULTIPLIER, MAX_MULTIPLIER = 2, 10
+MIN_MULTIPLIER, MAX_MULTIPLIER = 1.01, 10
 
 OPEN, SOLVED, CLOSED = "open", "solved", "closed"
 
 _SOLVED_MARK = "✅ Solved!"
 _SOLVED_RE = re.compile(r"\s*✅ Solved!\s*$")
+_MULTIPLIER_RE = re.compile(r"[0-9]{1,2}(\.[0-9]{0,2})?")
+
+
+def parse_multiplier(raw: str) -> float:
+    """The multiplier as typed: 2, 1.5 or 1.25. ValueError if it isn't one."""
+    if not _MULTIPLIER_RE.fullmatch(raw) or not MIN_MULTIPLIER <= float(raw) <= MAX_MULTIPLIER:
+        raise ValueError(raw)
+    return float(raw)
+
+
+def total_points(points: int, multiplier: float) -> int:
+    """What solving pays in all: whole points, half rounds up, always at least
+    1 extra (app.js shows the same sum). Counts in hundredths to stay exact."""
+    if points <= 0:
+        return 0
+    return max(points + 1, (points * round(multiplier * 100) + 50) // 100)
 
 
 def current(db: Session) -> models.Riddle | None:
@@ -45,7 +61,7 @@ def open_riddle(db: Session) -> models.Riddle | None:
     return riddle if riddle is not None and riddle.status == OPEN else None
 
 
-def save_note(db: Session, text: str, chore: models.Chore | None, multiplier: int) -> None:
+def save_note(db: Session, text: str, chore: models.Chore | None, multiplier: float) -> None:
     """Store the note and its riddle (caller commits).
 
     An open riddle is edited in place; without a chore, or with an empty
@@ -107,8 +123,8 @@ def solve(db: Session, completion: models.ChoreCompletion) -> models.Riddle | No
     spec = achievements.BADGES_BY_KEY[BADGE_KEY]
     bonus = models.ChoreCompletion(
         kid_id=completion.kid_id, chore_id=_bonus_chore(db).id,
-        points_earned=points * (riddle.multiplier - 1), completed_at=when,
-        note=f"{spec['emoji']} {completion.chore.name} ×{riddle.multiplier}"[:256],
+        points_earned=total_points(points, riddle.multiplier) - points, completed_at=when,
+        note=f"{spec['emoji']} {completion.chore.name} ×{riddle.multiplier:g}"[:256],
         status=models.STATUS_APPROVED,
     )
     db.add(bonus)
@@ -146,7 +162,8 @@ def adjust(db: Session, completion: models.ChoreCompletion) -> None:
     riddle = _solved_by(db, completion)
     bonus = db.get(models.ChoreCompletion, riddle.bonus_id) if riddle and riddle.bonus_id else None
     if bonus is not None and bonus.status == models.STATUS_APPROVED:
-        bonus.points_earned = max(0, completion.points_earned or 0) * (riddle.multiplier - 1)
+        points = max(0, completion.points_earned or 0)
+        bonus.points_earned = total_points(points, riddle.multiplier) - points
 
 
 def undo(db: Session, completion: models.ChoreCompletion) -> bool:

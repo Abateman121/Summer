@@ -52,7 +52,8 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
   every week when it resets. Earned badges are stored (kid_badges); rewards
   are approved entries of the hidden "Badge reward" chore and never count
   toward any badge. Only activity since the "badges_since" setting counts.
-- **Riddles** — pick a secret chore and a multiplier (×2 to ×10) with the home
+- **Riddles** — pick a secret chore and a multiplier (up to ×10, decimals
+  like ×1.5 or ×1.25 are fine, the total is rounded to whole points) with the home
   page note. The first kid approved for that chore gets the extra points
   ("Riddle bonus", counts for Champion of the Week) and the **Riddle Breaker**
   badge, and the note gets "Solved" at the end. Kids never see the chore or

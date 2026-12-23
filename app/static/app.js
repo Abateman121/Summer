@@ -171,7 +171,9 @@ document.querySelectorAll("[data-riddle]").forEach((box) => {
   const total = box.querySelector("[data-riddle-total]");
   const show = () => {
     const pts = Number(chore.selectedOptions[0].dataset.points);
-    total.textContent = chore.value && times.value ? `🗝️ ${pts} × ${times.value} = ${pts * Number(times.value)} points for the first to solve it` : "";
+    // Whole points, at least 1 extra: same sum as riddles.total_points.
+    const worth = pts > 0 ? Math.max(pts + 1, Math.floor((pts * Math.round(Number(times.value) * 100) + 50) / 100)) : 0;
+    total.textContent = chore.value && times.value && times.checkValidity() ? `🗝️ ${pts} × ${times.value} = ${worth} points for the first to solve it` : "";
   };
   chore.addEventListener("change", show);
   times.addEventListener("input", show);

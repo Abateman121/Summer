@@ -997,6 +997,7 @@ def parent_dashboard(request: Request, db: Session = Depends(get_db)) -> HTMLRes
         pending_redemptions=pending_redemptions,
         home_banner=notify.get_setting(db, riddles.NOTE_KEY),
         riddle=riddle,
+        riddle_total=riddles.total_points,
         # Oldest first, so the first to send the answer is the one to approve.
         riddle_first=next((c.id for c in pending_completions if riddle and c.chore_id == riddle.chore_id), None),
         riddle_limits=(riddles.MIN_MULTIPLIER, riddles.MAX_MULTIPLIER, riddles.DEFAULT_MULTIPLIER),
@@ -1020,22 +1021,23 @@ def parent_banner(
     if text and riddle_chore_id.strip():
         try:
             chore = db.get(models.Chore, int(riddle_chore_id))
-            multiplier = int(riddle_multiplier.strip() or multiplier)
         except ValueError:
-            return _redirect("/parent", error="The riddle's multiplier must be a whole number.")
+            chore = None
         if chore is None or not chore.is_active or chore.is_system:
             return _redirect("/parent", error="That chore isn't available right now.")
-        if not riddles.MIN_MULTIPLIER <= multiplier <= riddles.MAX_MULTIPLIER:
+        try:
+            multiplier = riddles.parse_multiplier(riddle_multiplier.strip() or str(multiplier))
+        except ValueError:
             return _redirect(
                 "/parent",
-                error=f"The riddle's multiplier must be {riddles.MIN_MULTIPLIER} to {riddles.MAX_MULTIPLIER}.",
+                error=f"The riddle's multiplier must be more than 1 and at most {riddles.MAX_MULTIPLIER}, like 2, 1.5 or 1.25.",
             )
     riddles.save_note(db, text, chore, multiplier)
     db.commit()
     if chore is not None:
         return _redirect(
             "/parent",
-            msg=f"🗝️ Riddle set: '{chore.name}' is worth {chore.points * multiplier} points to the first who solves it.",
+            msg=f"🗝️ Riddle set: '{chore.name}' is worth {riddles.total_points(chore.points, multiplier)} points to the first who solves it.",
         )
     return _redirect("/parent", msg="Home page note updated." if text else "Home page note removed.")
 

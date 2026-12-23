@@ -769,6 +769,44 @@ def test_riddle_note_pays_first_solver_and_undo_reopens(client):
     client.post("/parent/banner", data={"clear": "1"})
 
 
+def test_riddle_multiplier_decimals(client):
+    from app import riddles
+
+    for raw, value in (("2", 2), ("2.", 2), ("1.5", 1.5), ("1.25", 1.25), ("1.01", 1.01), ("10", 10), ("10.00", 10)):
+        assert riddles.parse_multiplier(raw) == value
+    for raw in ("1", "1.00", "0.5", "10.01", "1.255", "-2", "1e1", "nan", "1,5", "x"):
+        with pytest.raises(ValueError):
+            riddles.parse_multiplier(raw)
+    assert [riddles.total_points(p, m) for p, m in ((20, 1.25), (5, 1.5), (5, 1.45), (5, 1.05), (50, 1.15), (20, 3), (0, 2.5))] \
+        == [25, 8, 7, 6, 58, 60, 0]
+
+    with _db() as db:
+        kid, chore = models.Kid(name="Decimal"), models.Chore(name="Decimal chore", points=5)
+        db.add_all([kid, chore])
+        db.commit()
+        kid_id, chore_id = kid.id, chore.id
+    form = {"banner": "What is it?", "riddle_chore_id": chore_id}
+    r = client.post("/parent/banner", data={**form, "riddle_multiplier": "1.255"}, follow_redirects=False)
+    assert "error" in r.headers["location"]
+    client.post("/parent/banner", data={**form, "riddle_multiplier": "2.5"})
+    page = client.get("/parent").text
+    assert 'name="riddle_multiplier" value="2.5"' in page and 'step="0.01"' in page
+
+    def bonus():
+        with _db() as db:
+            return db.execute(select(models.ChoreCompletion).where(
+                models.ChoreCompletion.id == select(models.Riddle.bonus_id).order_by(models.Riddle.id.desc()).limit(1).scalar_subquery()
+            )).scalar_one()
+
+    client.post("/parent/complete-chore", data={"kid_id": kid_id, "chore_id": chore_id})
+    assert bonus().points_earned == 8 and bonus().note.endswith("×2.5")  # 12.5 -> 13 in all
+    with _db() as db:
+        first = db.execute(select(models.Riddle.completion_id).order_by(models.Riddle.id.desc()).limit(1)).scalar_one()
+    client.post(f"/parent/adjust-completion/{first}", data={"new_points": "10"})
+    assert bonus().points_earned == 15
+    client.post("/parent/banner", data={"clear": "1"})
+
+
 def test_templates_have_no_inline_scripts():
     """The Content-Security-Policy blocks them, so they would silently do nothing."""
     import re

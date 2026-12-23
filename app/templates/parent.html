@@ -46,7 +46,7 @@
             {% for c in active_chores %}<option value="{{ c.id }}" data-points="{{ c.points }}"{% if riddle and riddle.chore_id == c.id %} selected{% endif %}>{{ c.name }} — {{ c.points }} pts</option>
             {% endfor %}
           </select>
-          <label class="riddle-times">× <input type="number" name="riddle_multiplier" value="{{ riddle.multiplier if riddle else riddle_limits[2] }}" min="{{ riddle_limits[0] }}" max="{{ riddle_limits[1] }}" step="1" aria-label="Multiplier"></label>
+          <label class="riddle-times">× <input type="number" name="riddle_multiplier" value="{{ '%g'|format(riddle.multiplier if riddle else riddle_limits[2]) }}" min="{{ riddle_limits[0] }}" max="{{ riddle_limits[1] }}" step="0.01" inputmode="decimal" aria-label="Multiplier"></label>
         </div>
         <p class="riddle-total" data-riddle-total></p>
       </fieldset>
@@ -70,7 +70,7 @@
             <span class="pending-avatar">{{ c.kid.avatar_emoji }}</span>
             <span class="pending-name">{{ c.kid.name }}</span>
             <span class="pending-chore">{{ c.chore.name }} <span class="muted">({{ c.chore.points }} pts)</span></span>
-            {% if riddle and c.chore_id == riddle.chore_id %}<span class="riddle-answer">🗝️ {% if c.id == riddle_first %}Riddle answer! {{ c.chore.points }} × {{ riddle.multiplier }} = {{ c.chore.points * riddle.multiplier }} pts{% else %}Also solved the riddle, but sent it later{% endif %}</span>{% endif %}
+            {% if riddle and c.chore_id == riddle.chore_id %}<span class="riddle-answer">🗝️ {% if c.id == riddle_first %}Riddle answer! {{ c.chore.points }} × {{ '%g'|format(riddle.multiplier) }} = {{ riddle_total(c.chore.points, riddle.multiplier) }} pts{% else %}Also solved the riddle, but sent it later{% endif %}</span>{% endif %}
             <span class="pending-when">{{ c.completed_at | humantime }}</span>
             {% if c.note %}<span class="pending-note">"{{ c.note }}"</span>{% endif %}
           </div>

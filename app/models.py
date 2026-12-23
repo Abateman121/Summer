@@ -528,7 +528,7 @@ class Riddle(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     chore_id: Mapped[int] = mapped_column(ForeignKey("chores.id", ondelete="CASCADE"), nullable=False)
-    multiplier: Mapped[int] = mapped_column(Integer, nullable=False)
+    multiplier: Mapped[float] = mapped_column(Float, nullable=False)
     status: Mapped[str] = mapped_column(String(8), default="open", nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
     solved_at: Mapped[datetime | None] = mapped_column(DateTime)
