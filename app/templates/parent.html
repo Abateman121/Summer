@@ -83,7 +83,7 @@
                      title="Points to award (default for this chore: {{ c.chore.points }})"
                      aria-label="Points to award">
               <span class="pending-pts-label">pts</span>
-              {% if not c.chore.is_award %}<label class="count-extra" title="Points above {{ c.chore.points }} count toward badges and the week too"><input type="checkbox" name="count_extra"> Count the extra too</label>{% endif %}
+              <label class="count-extra" title="Points above {{ c.chore.points }} count toward badges and the week too"><input type="checkbox" name="count_extra"> Count the extra too</label>
               <button type="submit" class="btn btn-primary">✅ Approve</button>
             </form>
             <form method="post" action="/parent/deny-completion/{{ c.id }}"
@@ -210,6 +210,34 @@
       </div>
       <button type="submit" class="btn btn-reward">Redeem</button>
     </form>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2 class="section-title">➕ Add points</h2>
+  {% if not kids %}
+    <p class="muted">No kids yet. <a href="/parent/kids">Add a kid first →</a></p>
+  {% else %}
+    <form method="post" action="/parent/points/add" class="quick-form">
+      <div class="form-row">
+        <label for="ap-kid">Kid</label>
+        <select name="kid_id" id="ap-kid" required>
+          {% for k in kids %}
+            <option value="{{ k.id }}">{{ k.avatar_emoji }} {{ k.name }} ({{ balances.get(k.id, 0) }} pts)</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-row">
+        <label for="ap-pts">Points to add</label>
+        <input type="number" name="points" id="ap-pts" min="1" step="1" required placeholder="e.g. 5">
+      </div>
+      <div class="form-row">
+        <label for="ap-reason">Reason (optional, the kid sees it)</label>
+        <input type="text" name="reason" id="ap-reason" maxlength="256" placeholder="Helped a sibling without being asked" autocomplete="off">
+      </div>
+      <button type="submit" class="btn btn-primary">Add points</button>
+    </form>
+    <p class="muted small">All of these points count toward the week and the points badges, but not as a chore done. You can change or undo them in <a href="/parent/history">History</a>.</p>
   {% endif %}
 </section>
 

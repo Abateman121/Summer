@@ -1120,14 +1120,13 @@ def test_bonus_points_are_spent_but_not_counted(client):
     with _db() as db:
         kid = models.Kid(name="BonusKid")
         chore = models.Chore(name="Rake leaves", points=10)
-        extra = models.Chore(name="House points", points=1, is_award=True)
-        db.add_all([kid, chore, extra])
+        db.add_all([kid, chore])
         db.flush()
         # From before bonus points were kept apart: all of it counts.
         old = models.ChoreCompletion(kid_id=kid.id, chore_id=chore.id, points_earned=15)
         db.add(old)
         db.commit()
-        kid_id, chore_id, extra_id, old_id = kid.id, chore.id, extra.id, old.id
+        kid_id, chore_id, old_id = kid.id, chore.id, old.id
 
     def totals():
         with _db() as db:
@@ -1146,8 +1145,8 @@ def test_bonus_points_are_spent_but_not_counted(client):
     assert totals() == (45, 25, 20)
     award(chore_id, "4")  # less than it is worth: counts as given
     assert totals() == (49, 29, 20)
-    award(extra_id, "5")
-    assert totals() == (54, 34, 20)  # a parent award counts in full
+    client.post("/parent/points/add", data={"kid_id": kid_id, "points": "5"})
+    assert totals() == (54, 34, 20)  # points a parent adds count in full
     client.post(f"/parent/adjust-completion/{raised}", data={"new_points": "8"})
     assert totals() == (32, 32, 0)
     client.post(f"/parent/adjust-completion/{old_id}", data={"new_points": "18"})  # only the raise is bonus
@@ -1191,3 +1190,66 @@ def test_champion_badge_follows_the_board(client):
         db.commit()
         won = {b.kid_id for b in badges.sync_all(db) if b.badge_key == "champion_of_week" and b.period == achievements.to_local_date(start).isoformat()}
         assert first.id in won and second.id not in won
+
+
+def test_add_points_is_not_a_chore(client):
+    from app import achievements, main
+
+    with _db() as db:
+        kid = models.Kid(name="GiftKid")
+        db.add(kid)
+        db.commit()
+        kid_id = kid.id
+
+    def add(points, reason=""):
+        return client.post("/parent/points/add", follow_redirects=False,
+                           data={"kid_id": kid_id, "points": points, "reason": reason}).headers["location"]
+
+    def row():
+        with _db() as db:
+            r = next(r for r in main._leaderboard(db) if r["kid"].id == kid_id)
+            return r["balance"], r["weekly_earned"], r["weekly_bonus"]
+
+    assert "error=" in add("0") and "error=" in add("-5") and "error=" in add("x")
+    assert "Added+7+points" in add("7", "Shared the last cookie")
+    client.post("/parent/deductions/add", data={"kid_id": kid_id, "points": "2", "reason": "Slammed the door"})
+    assert row() == (5, 7, 0)
+    with _db() as db:
+        rows = list(db.execute(select(models.ChoreCompletion).where(models.ChoreCompletion.kid_id == kid_id)).scalars())
+        assert achievements.done_days(rows) == set()
+        progress = {}
+        achievements.badge_earn_times(rows, [], [], rows[0].completed_at, progress)
+        assert progress["half_century"] == (7, 50) and progress["helper"][0] == 0
+        gift_id = rows[0].id
+    # Both show in the parent's and the kid's history; the helper chore is no chore.
+    for page in (client.get("/parent/history").text, client.get(f"/kid/{kid_id}").text):
+        assert "Shared the last cookie" in page and "Slammed the door" in page
+    assert achievements.PARENT_POINTS_CHORE not in client.get("/parent/chores").text
+    client.post(f"/parent/adjust-completion/{gift_id}", data={"new_points": "9"})
+    assert row() == (7, 9, 0)
+    client.post(f"/parent/undo-completion/{gift_id}")
+    assert row() == (-2, 0, 0)
+
+
+def test_old_parent_bonus_chore_is_hidden_and_keeps_counting(client):
+    from sqlalchemy import text
+
+    from app import achievements
+    from app.database import _run_light_migrations
+
+    with _db() as db:
+        kid, chore = models.Kid(name="OldGift"), models.Chore(name=achievements.OLD_PARENT_CHORE, points=1)
+        db.add_all([kid, chore])
+        db.flush()
+        db.add(models.ChoreCompletion(kid_id=kid.id, chore_id=chore.id, points_earned=20, note="old gift"))
+        db.execute(text("UPDATE chores SET is_award = 1 WHERE id = :i"), {"i": chore.id})
+        db.commit()
+        kid_id, chore_id = kid.id, chore.id
+    _run_light_migrations()
+    with _db() as db:
+        chore = db.get(models.Chore, chore_id)
+        assert chore.is_system and not chore.is_active
+        rows = list(db.execute(select(models.ChoreCompletion).where(models.ChoreCompletion.kid_id == kid_id)).scalars())
+        assert achievements._kind(rows[0]) == "chore" and len(achievements.done_days(rows)) == 1
+    assert achievements.OLD_PARENT_CHORE not in client.get("/parent/chores").text
+    assert "old gift" in client.get("/parent/history").text

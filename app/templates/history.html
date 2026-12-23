@@ -46,7 +46,7 @@
       {% endfor %}
     </tbody>
   </table>
-  <p class="muted small">Score ranks like the home leaderboard: points earned that week plus deductions (redeeming doesn't lower it, and bonus points don't raise it). Champion of the Week goes to whoever earned the most chore and quiz points Monday to Sunday.</p>
+  <p class="muted small">Score ranks like the home leaderboard: points earned that week plus deductions (redeeming doesn't lower it, and bonus points don't raise it). Champion of the Week goes to whoever is first here when the week ends.</p>
 </section>
 
 <section class="card">
@@ -84,7 +84,7 @@
                            class="pending-pts history-pts"
                            title="New point value (can be negative)"
                            aria-label="New point value">
-                    {% if not c.chore.is_award %}<label class="count-extra" title="Every point counts toward badges and the week"><input type="checkbox" name="count_extra"> Count the extra too</label>{% endif %}
+                    <label class="count-extra" title="Every point counts toward badges and the week"><input type="checkbox" name="count_extra"> Count the extra too</label>
                     <button type="submit" class="btn btn-undo" title="Save new point value">✏️</button>
                   </form>
                   <form method="post" action="/parent/undo-completion/{{ c.id }}"
@@ -101,6 +101,47 @@
     </table>
   {% else %}
     <p class="muted">No completions yet.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2 class="section-title">➕ Points added by a parent</h2>
+  {% if additions %}
+    <table class="history-table">
+      <thead>
+        <tr><th>When</th><th>Kid</th><th>Reason</th><th>Points</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for c in additions %}
+          <tr class="{% if c.status == 'denied' %}history-row-denied{% endif %}">
+            <td class="when">{{ c.completed_at | humantime }}</td>
+            <td>{{ kids[c.kid_id].avatar_emoji }} {{ kids[c.kid_id].name }}</td>
+            <td class="note">{{ c.note or '—' }}{% if c.status == 'denied' %}<div class="muted small">{{ c.denial_reason or 'Undone' }}</div>{% endif %}</td>
+            <td class="pts-earn">{{ '%+d' % (c.points_earned or 0) }}</td>
+            <td>
+              {% if c.status == 'approved' %}
+                <div class="history-row-actions">
+                  <form method="post" action="/parent/adjust-completion/{{ c.id }}"
+                        data-confirm="Change the points {{ kids[c.kid_id].name }} got to the entered value? (Currently {{ c.points_earned or 0 }})"
+                        class="history-adjust">
+                    <input type="number" name="new_points" value="{{ c.points_earned or 0 }}" step="1"
+                           class="pending-pts history-pts" title="New point value" aria-label="New point value">
+                    <button type="submit" class="btn btn-undo" title="Save new point value">✏️</button>
+                  </form>
+                  <form method="post" action="/parent/undo-completion/{{ c.id }}"
+                        data-confirm="Take back these {{ c.points_earned or 0 }} points from {{ kids[c.kid_id].name }}?"
+                        class="history-undo">
+                    <button type="submit" class="btn btn-undo">↩️ Undo</button>
+                  </form>
+                </div>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="muted">No points added yet.</p>
   {% endif %}
 </section>
 

@@ -57,8 +57,9 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
 - **Bonus points** — anything above a chore's own value (a riddle's extra, a
   higher amount from a parent, badge rewards) can be spent but doesn't count
   toward badges, streaks, the leaderboard or weekly totals. "Count the extra
-  too" makes a higher amount count. Chores marked "Parent award" (Parent Bonus
-  Points) always count in full, and deductions always count against the kid.
+  too" makes a higher amount count. Points given with **Add points** on
+  the parent page always count in full (but not as a chore done, so not for
+  streaks or chore badges), and deductions always count against the kid.
   Points from before v0.22.0 all count.
 - **Riddles** — pick a secret chore and a multiplier (up to ×10, decimals
   like ×1.5 or ×1.25 are fine, the total is rounded to whole points) with the home
@@ -397,6 +398,7 @@ read-only key gets 403 on these routes, a wrong key 401.
 | Approve / deny a chore request | `POST /parent/approve-completion/{id}` / `deny-completion/{id}` | `points_override`? / `reason`? |
 | Redeem a reward | `POST /parent/redeem` | `kid_id`, `reward_id`, `note`?, `cost_override`? |
 | Approve / deny a reward request | `POST /parent/approve-redemption/{id}` / `deny-redemption/{id}` | — / `reason`? |
+| Add points | `POST /parent/points/add` | `kid_id`, `points`, `reason`? |
 | Deduct points | `POST /parent/deductions/add` | `kid_id`, `points`, `category`?, `reason`? |
 | Remove a deduction | `POST /parent/deductions/{id}/delete` | — |
 | Undo / adjust a completion | `POST /parent/undo-completion/{id}` / `adjust-completion/{id}` | — / `new_points` |

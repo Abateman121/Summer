@@ -59,15 +59,21 @@ def bonus_points(c: models.ChoreCompletion) -> int:
     return (c.points_earned or 0) - counted_points(c)
 
 
+def _is_parent_points(c) -> bool:
+    chore = getattr(c, "chore", None)
+    return bool(getattr(chore, "is_system", False)) and chore.name == PARENT_POINTS_CHORE
+
+
 def _done(
     completions: Iterable[models.ChoreCompletion],
 ) -> list[models.ChoreCompletion]:
     """Approved completions that actually earned points (bonus points alone don't count).
 
     A completion a parent adjusted down to 0 (or below) is not "a chore
-    done": it must not keep a streak alive or count toward badges.
+    done": it must not keep a streak alive or count toward badges. Neither
+    are points a parent added.
     """
-    return [c for c in _approved_only(completions) if counted_points(c) > 0]
+    return [c for c in _approved_only(completions) if counted_points(c) > 0 and not _is_parent_points(c)]
 
 
 def compute_balance(
@@ -164,6 +170,8 @@ def longest_streak_reached(days: set[date], length: int) -> date | None:
 
 BADGE_REWARD_CHORE = "Badge reward"  # hidden system chore the rewards are logged against
 
+PARENT_POINTS_CHORE = "Points from a parent"  # same, for "Add points" on the parent page
+OLD_PARENT_CHORE = "Parent Bonus Points"  # the ordinary chore used for that before v0.23.0
 RIDDLE_BONUS_CHORE = "Riddle bonus"  # same, for the extra points of a solved riddle (app/riddles.py)
 
 BADGES: list[dict] = [
@@ -253,11 +261,14 @@ def _utc(dt: datetime) -> datetime:
 
 def _kind(c) -> str:
     """'chore' (a real chore), 'quiz' (reading quiz points), 'riddle' (riddle
-    bonus) or 'reward' (badge reward)."""
+    bonus), 'parent' (points a parent added) or 'reward' (badge reward)."""
     chore = getattr(c, "chore", None)
     if chore is None or not getattr(chore, "is_system", False):
         return "chore"
-    return {BADGE_REWARD_CHORE: "reward", RIDDLE_BONUS_CHORE: "riddle"}.get(chore.name, "quiz")
+    return {
+        BADGE_REWARD_CHORE: "reward", RIDDLE_BONUS_CHORE: "riddle", PARENT_POINTS_CHORE: "parent",
+        OLD_PARENT_CHORE: "chore",  # those entries counted as chores, and keep doing so
+    }.get(chore.name, "quiz")
 
 
 def badge_earn_times(

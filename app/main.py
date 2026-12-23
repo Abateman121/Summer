@@ -350,10 +350,14 @@ _COUNTED = func.min(
 )
 
 
+# Entries for points a parent gave: they count in full.
+_PARENT_POINTS = (achievements.PARENT_POINTS_CHORE, achievements.OLD_PARENT_CHORE)
+
+
 def _base_points(chore: models.Chore, given: int, count_extra: bool) -> int:
     """What a chore's completion may count for; the rest is bonus. The parent
-    can let extra points count too, and a parent award always counts in full."""
-    return given if count_extra or chore.is_award else chore.points
+    can let extra points count too."""
+    return given if count_extra else chore.points
 
 
 def _bonus_msg(c: models.ChoreCompletion) -> str:
@@ -1638,6 +1642,53 @@ def parent_deny_redemption(
     )
 
 
+# ----- Points a parent adds (not for a chore) -----
+
+
+def _parent_points_chore(db: Session) -> models.Chore:
+    chore = db.execute(
+        select(models.Chore).where(
+            models.Chore.is_system.is_(True), models.Chore.name == achievements.PARENT_POINTS_CHORE
+        )
+    ).scalars().first()
+    if chore is None:
+        chore = models.Chore(
+            name=achievements.PARENT_POINTS_CHORE, description="Points added by a parent (logged by the app).",
+            points=0, is_active=False, is_system=True,
+        )
+        db.add(chore)
+        db.flush()
+    return chore
+
+
+@app.post("/parent/points/add", dependencies=[Depends(_require_parent_or_redirect)])
+def parent_points_add(
+    kid_id: Annotated[int, Form()],
+    points: Annotated[str, Form()],
+    reason: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
+) -> RedirectResponse:
+    """Add points to a kid, the opposite of a deduction. They count toward the
+    week and the points badges, but not as a chore done (chore badges, streaks)."""
+    kid = db.get(models.Kid, kid_id)
+    if not kid:
+        return _redirect("/parent", error="Unknown kid.")
+    try:
+        given = int(points)
+    except ValueError:
+        return _redirect("/parent", error="Points must be a whole number.")
+    if given <= 0:
+        return _redirect("/parent", error="Enter at least 1 point. To take points away, use Deduct points.")
+    db.add(
+        models.ChoreCompletion(
+            kid_id=kid.id, chore_id=_parent_points_chore(db).id, points_earned=given, base_points=given,
+            completed_at=_utcnow(), note=reason.strip()[:256], status=models.STATUS_APPROVED,
+        )
+    )
+    db.commit()
+    return _redirect("/parent", msg=f"➕ Added {given} points for {kid.name}.")
+
+
 # ----- Deductions for negative behaviors -----
 
 
@@ -1751,7 +1802,7 @@ def parent_adjust_completion(
     old_val = c.points_earned or 0
     old_counted = achievements.counted_points(c)
     c.points_earned = new_val
-    if count_extra == "on" or c.chore.is_award:
+    if count_extra == "on" or c.chore.name in _PARENT_POINTS:
         c.base_points = new_val
     elif c.base_points is None:  # from before bonus points were kept apart: only the raise is bonus
         c.base_points = old_val
@@ -1784,9 +1835,19 @@ def parent_history(request: Request, week: str = "", db: Session = Depends(get_d
     except ValueError:
         shown = this_week - timedelta(days=7)
     shown = min(shown, this_week)
+    parent_points = select(models.Chore.id).where(
+        models.Chore.is_system.is_(True), models.Chore.name.in_(_PARENT_POINTS)
+    )
     completions = db.execute(
         select(models.ChoreCompletion)
         .options(selectinload(models.ChoreCompletion.chore))
+        .where(models.ChoreCompletion.chore_id.not_in(parent_points))
+        .order_by(models.ChoreCompletion.completed_at.desc())
+        .limit(_HISTORY_LIMIT)
+    ).scalars().all()
+    additions = db.execute(
+        select(models.ChoreCompletion)
+        .where(models.ChoreCompletion.chore_id.in_(parent_points))
         .order_by(models.ChoreCompletion.completed_at.desc())
         .limit(_HISTORY_LIMIT)
     ).scalars().all()
@@ -1804,6 +1865,7 @@ def parent_history(request: Request, week: str = "", db: Session = Depends(get_d
     kids = {k.id: k for k in db.execute(select(models.Kid)).scalars().all()}
     return _render(request, "history.html", overlaps=timed.overlaps(db, completions),
         completions=completions,
+        additions=additions,
         redemptions=redemptions,
         deductions=deductions,
         kids=kids,
@@ -1969,7 +2031,6 @@ def parent_chores_add(
     description: Annotated[str, Form()] = "",
     category_id: Annotated[int, Form()] = 0,
     is_daily: Annotated[Optional[str], Form()] = None,
-    is_award: Annotated[Optional[str], Form()] = None,
     min_minutes: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
@@ -1988,7 +2049,6 @@ def parent_chores_add(
             category_id=category_id or None,
             is_active=True,
             is_daily=is_daily == "on",
-            is_award=is_award == "on",
             min_minutes=minutes,
         )
     )
@@ -2005,7 +2065,6 @@ def parent_chores_edit(
     category_id: Annotated[int, Form()],
     is_active: Annotated[Optional[str], Form()] = None,
     is_daily: Annotated[Optional[str], Form()] = None,
-    is_award: Annotated[Optional[str], Form()] = None,
     min_minutes: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
@@ -2022,7 +2081,6 @@ def parent_chores_edit(
     chore.category_id = category_id or None
     chore.is_active = is_active == "on"
     chore.is_daily = is_daily == "on"
-    chore.is_award = is_award == "on"
     chore.min_minutes = minutes
     db.commit()
     return _redirect("/parent/chores", msg=f"Updated '{chore.name}'.")
@@ -2318,8 +2376,10 @@ def api_stats(db: Session = Depends(get_db)) -> JSONResponse:
     days_by_kid: dict[int, set] = defaultdict(set)
     for kid_id, completed_at in db.execute(
         select(models.ChoreCompletion.kid_id, models.ChoreCompletion.completed_at)
+        .join(models.Chore)
         .where(models.ChoreCompletion.status == models.STATUS_APPROVED)
         .where(_COUNTED > 0)
+        .where(~(models.Chore.is_system & (models.Chore.name == achievements.PARENT_POINTS_CHORE)))
     ).all():
         days_by_kid[kid_id].add(achievements.to_local_date(completed_at))
 
@@ -2402,7 +2462,7 @@ def api_chores(include_inactive: bool = False, db: Session = Depends(get_db)) ->
     return JSONResponse([
         {"id": c.id, "name": c.name, "points": c.points, "description": c.description,
          "category_id": c.category_id, "category": c.category.name if c.category else None,
-         "daily": c.is_daily, "award": c.is_award, "active": c.is_active, "min_minutes": c.min_minutes}
+         "daily": c.is_daily, "active": c.is_active, "min_minutes": c.min_minutes}
         for c in db.execute(q).scalars()
     ])
 
@@ -2564,9 +2624,9 @@ def parent_export_csv(db: Session = Depends(get_db)) -> Response:
             ],
         ),
         "chores.csv": _csv_bytes(
-            ["id", "name", "points", "category", "daily", "active", "description", "min_minutes", "award"],
+            ["id", "name", "points", "category", "daily", "active", "description", "min_minutes"],
             [[c.id, c.name, c.points, c.category.name if c.category else "", c.is_daily, c.is_active, c.description,
-              c.min_minutes or "", c.is_award]
+              c.min_minutes or ""]
              for c in chores],
         ),
         "rewards.csv": _csv_bytes(

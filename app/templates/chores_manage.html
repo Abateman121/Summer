@@ -49,9 +49,6 @@
     <div class="form-row form-row-checkbox">
       <label><input type="checkbox" name="is_daily"> Daily chore (each kid can log it once a day)</label>
     </div>
-    <div class="form-row form-row-checkbox">
-      <label><input type="checkbox" name="is_award"> Parent award (every point you give counts toward badges and the week)</label>
-    </div>
     <button type="submit" class="btn btn-primary">Add chore</button>
   </form>
 </section>
@@ -68,7 +65,6 @@
               <span class="manage-name">{{ c.name }}</span>
               <span class="manage-balance">{{ c.points }} pts</span>
               {% if c.is_daily %}<span class="badge-tag badge-daily">daily</span>{% endif %}
-              {% if c.is_award %}<span class="badge-tag badge-daily">parent award</span>{% endif %}
               {% if c.min_minutes %}<span class="badge-tag badge-daily">⏱️ {{ c.min_minutes }} min</span>{% endif %}
               {% if not c.is_active %}<span class="badge-tag badge-inactive">paused</span>{% endif %}
               <span class="manage-chevron">✏️</span>
@@ -109,12 +105,6 @@
                 <label>
                   <input type="checkbox" name="is_daily" {% if c.is_daily %}checked{% endif %}>
                   Daily (each kid can log it once a day)
-                </label>
-              </div>
-              <div class="form-row form-row-checkbox">
-                <label>
-                  <input type="checkbox" name="is_award" {% if c.is_award %}checked{% endif %}>
-                  Parent award (every point you give counts toward badges and the week)
                 </label>
               </div>
               <div class="row-actions">

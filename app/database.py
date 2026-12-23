@@ -146,6 +146,9 @@ def _run_light_migrations() -> None:
                 log.info("migration applied: %s.%s", table, column)
                 if (table, column) == ("chores", "is_award"):
                     conn.execute(text("UPDATE chores SET is_award = 1 WHERE name = 'Parent Bonus Points'"))
+        # v0.23.0: the parent page has "Add points" now, so the "Parent Bonus
+        # Points" chore is hidden. Its old entries stay as they are.
+        conn.execute(text("UPDATE chores SET is_system = 1, is_active = 0, is_award = 0 WHERE is_award = 1"))
         for stmt in _ADDED_INDEXES:
             conn.execute(text(stmt))
 
