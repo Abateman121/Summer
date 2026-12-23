@@ -18,6 +18,7 @@ from pathlib import Path
 log = logging.getLogger("summer.booksearch")
 
 CHAPTER_TYPES = (".xhtml", ".html", ".htm", ".xml")
+_NOT_TEXT = (".jpg", ".jpeg", ".png", ".gif", ".svg", ".css", ".otf", ".ttf", ".woff", ".woff2", ".opf", ".ncx", ".mp3")
 # When the whole sentence isn't there, this many words of it in a row will do,
 # as long as they appear only once in the book.
 _PIECES = (12, 8, 6)
@@ -34,8 +35,12 @@ def _chapters(path: str, version: int) -> tuple[tuple[str, str], ...]:
     out = []
     with zipfile.ZipFile(path) as zf:
         for name in zf.namelist():
-            if name.lower().endswith(CHAPTER_TYPES) and not name.startswith("META-INF/"):
-                text = _SKIP.sub(" ", zf.read(name).decode("utf-8", "replace"))
+            if name.startswith("META-INF/") or name.lower().endswith(_NOT_TEXT):
+                continue
+            data = zf.read(name)
+            # Some books' chapters have no file extension, or an odd one.
+            if name.lower().endswith(CHAPTER_TYPES) or b"<html" in data[:2000].lower():
+                text = _SKIP.sub(" ", data.decode("utf-8", "replace"))
                 out.append((name, plain(html.unescape(re.sub(r"<[^>]+>", "", text)))))
     return tuple(out)
 

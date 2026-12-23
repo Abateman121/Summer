@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import shutil
 import time
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
@@ -438,6 +439,51 @@ def _next_question(attempt: models.QuizAttempt) -> models.QuizQuestion | None:
     return next((q for q in attempt.quiz.questions if q.id not in done), None)
 
 
+def _question_on_screen(attempt: models.QuizAttempt) -> models.QuizQuestion | None:
+    """The question the kid went back to, else the first unanswered one; None
+    when every question is answered and only Finish is left."""
+    current = next((q for q in attempt.quiz.questions if q.id == attempt.current_question_id), None)
+    return current or _next_question(attempt)
+
+
+def _take_times(attempt: models.QuizAttempt, now: datetime) -> tuple[float, float, float]:
+    """Stop the clock of the question on screen: its seconds, seconds in the book, seconds away."""
+    wall = max(0.0, (now - _aware(attempt.shown_at or now)).total_seconds())
+    if attempt.clock_reports:
+        _clock_tick(attempt, now)
+        seconds = min(wall, attempt.clock_seconds)
+    else:  # left before the first report, or the browser sends none
+        seconds = wall
+    times = (seconds, min(seconds, attempt.clock_book_seconds or 0.0), wall - seconds)
+    attempt.current_question_id = None
+    attempt.shown_at = None
+    _clock_reset(attempt, None)
+    return times
+
+
+def _add_times(answer: models.QuizAnswer, times: Iterable[float]) -> None:
+    seconds, book, away = times
+    answer.seconds = round((answer.seconds or 0.0) + seconds, 1)
+    answer.book_seconds = round((answer.book_seconds or 0.0) + book, 1)
+    answer.away_seconds = round((answer.away_seconds or 0.0) + away, 1)
+
+
+def _leave_question(attempt: models.QuizAttempt) -> None:
+    """Leave the question on screen without answering, and keep the time spent on it."""
+    question_id = attempt.current_question_id
+    if question_id is None:
+        return
+    times = _take_times(attempt, _utcnow())
+    answer = next((a for a in attempt.answers if a.question_id == question_id), None)
+    if answer is not None:
+        _add_times(answer, times)
+        return
+    parked = json.loads(attempt.parked_json or "{}")
+    before = parked.get(str(question_id), [0, 0, 0])
+    parked[str(question_id)] = [round(a + b, 1) for a, b in zip(before, times)]
+    attempt.parked_json = json.dumps(parked)
+
+
 def _seeable(attempt: models.QuizAttempt, by_q: dict[int, models.QuizAnswer]) -> set[int]:
     """Missed questions whose answer can be shown in the reader."""
     calibre_id = attempt.quiz.book.calibre_id
@@ -470,9 +516,12 @@ def reading_attempt(attempt_id: int, request: Request, db: Session = Depends(get
             pass_pct=PASS_PCT,
             fmt_seconds=fmt_seconds,
         )
-    question = _next_question(attempt)
-    if question is None:  # every question answered; shouldn't happen, but don't crash
-        return redirect("/reading")
+    question = _question_on_screen(attempt)
+    if question is None:  # every question answered: check, then finish
+        _set_reader(request, attempt.kid_id)
+        return render(
+            request, "reading_finish.html", attempt=attempt, book=attempt.quiz.book, total=len(attempt.quiz.questions)
+        )
     if attempt.current_question_id != question.id or attempt.shown_at is None:
         attempt.current_question_id = question.id
         attempt.shown_at = _utcnow()
@@ -485,7 +534,9 @@ def reading_attempt(attempt_id: int, request: Request, db: Session = Depends(get
         attempt=attempt,
         book=attempt.quiz.book,
         question=question,
-        number=len(attempt.answers) + 1,
+        number=attempt.quiz.questions.index(question) + 1,
+        answered=len(attempt.answers),
+        chosen=next((a.chosen for a in attempt.answers if a.question_id == question.id), None),
         total=len(attempt.quiz.questions),
         look_in_book=attempt.kid.quiz_open_book and ereader.can_read(attempt.kid, attempt.quiz.book.calibre_id),
     )
@@ -495,45 +546,73 @@ def reading_attempt(attempt_id: int, request: Request, db: Session = Depends(get
 def reading_answer(
     attempt_id: int,
     request: Request,
-    background: BackgroundTasks,
     question_id: Annotated[int, Form()],
     choice: Annotated[int, Form()],
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
     attempt = _own_attempt(attempt_id, request, db)
-    question = None if attempt.finished_at else _next_question(attempt)
+    question = None if attempt.finished_at else _question_on_screen(attempt)
     # Only the question on screen can be answered (stops double taps and
-    # back-button re-answers from counting twice).
+    # the browser's back button from changing other answers).
     if question is None or question.id != question_id or attempt.current_question_id != question_id:
         return redirect(f"/reading/attempt/{attempt.id}")
     options = question.options
     if not 0 <= choice < len(options):
         return redirect(f"/reading/attempt/{attempt.id}")
     now = _utcnow()
-    wall = max(0.0, (now - _aware(attempt.shown_at or now)).total_seconds())
-    if attempt.clock_reports:
-        _clock_tick(attempt, now)
-        seconds = min(wall, attempt.clock_seconds)
-    else:  # answered before the first report, or the browser sends none
-        seconds = wall
-    chosen = options[choice]
-    answer = models.QuizAnswer(
-        attempt_id=attempt.id,
-        question_id=question.id,
-        chosen=chosen,
-        is_correct=chosen == question.answer,
-        seconds=round(seconds, 1),
-        book_seconds=round(min(seconds, attempt.clock_book_seconds or 0.0), 1),
-        away_seconds=round(wall - seconds, 1),
-        answered_at=now,
-    )
-    attempt.answers.append(answer)
+    answer = next((a for a in attempt.answers if a.question_id == question.id), None)
+    if answer is None:
+        answer = models.QuizAnswer(attempt_id=attempt.id, question_id=question.id)
+        attempt.answers.append(answer)
+        _add_times(answer, json.loads(attempt.parked_json or "{}").get(str(question.id), [0, 0, 0]))
+    answer.chosen = options[choice]
+    answer.is_correct = answer.chosen == question.answer
+    answer.answered_at = now
+    _add_times(answer, _take_times(attempt, now))
     attempt.seconds = round(sum(a.seconds for a in attempt.answers), 1)
     attempt.correct = sum(1 for a in attempt.answers if a.is_correct)
-    attempt.current_question_id = None
-    attempt.shown_at = None
-    _clock_reset(attempt, None)
-    if _next_question(attempt) is None:
+    db.commit()
+    _set_reader(request, attempt.kid_id)
+    return redirect(f"/reading/attempt/{attempt.id}")
+
+
+@router.post("/reading/attempt/{attempt_id}/back")
+def reading_back(attempt_id: int, request: Request, db: Session = Depends(get_db)) -> RedirectResponse:
+    """Go to the previous question, to look at its answer or change it."""
+    attempt = _own_attempt(attempt_id, request, db)
+    if attempt.finished_at is None:
+        questions = attempt.quiz.questions
+        shown = _question_on_screen(attempt)
+        index = questions.index(shown) if shown else len(questions)
+        if index > 0:
+            _leave_question(attempt)
+            attempt.current_question_id = questions[index - 1].id  # shown_at is set when the page opens
+            db.commit()
+        _set_reader(request, attempt.kid_id)
+    return redirect(f"/reading/attempt/{attempt.id}")
+
+
+@router.post("/reading/attempt/{attempt_id}/keep")
+def reading_keep(attempt_id: int, request: Request, db: Session = Depends(get_db)) -> RedirectResponse:
+    """Keep the answer of a question the kid went back to, and carry on with the quiz."""
+    attempt = _own_attempt(attempt_id, request, db)
+    if attempt.finished_at is None and any(a.question_id == attempt.current_question_id for a in attempt.answers):
+        _leave_question(attempt)
+        db.commit()
+    return redirect(f"/reading/attempt/{attempt.id}")
+
+
+@router.post("/reading/attempt/{attempt_id}/finish")
+def reading_finish(
+    attempt_id: int, request: Request, background: BackgroundTasks, db: Session = Depends(get_db)
+) -> RedirectResponse:
+    """Score the quiz. Until then every answer can still be changed."""
+    attempt = _own_attempt(attempt_id, request, db)
+    if attempt.finished_at is None and _next_question(attempt) is None:
+        _leave_question(attempt)
+        now = _utcnow()
+        attempt.seconds = round(sum(a.seconds for a in attempt.answers), 1)
+        attempt.correct = sum(1 for a in attempt.answers if a.is_correct)
         attempt.total = len(attempt.quiz.questions)
         attempt.finished_at = now
         attempt.passed = attempt.percent >= PASS_PCT

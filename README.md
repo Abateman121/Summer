@@ -46,7 +46,7 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
 
 ### Engagement
 - **Leaderboard** with medals (gold / silver / bronze) on the home page.
-- **30 badges**, each paying a small reward (harder = more): lifetime
+- **40 badges**, each paying a small reward (harder = more): lifetime
   points, chores done, streaks, busy days and weeks, reading quizzes, first
   reward. **Champion of the Week** and **Reader of the Week** are earned again
   every week when it resets. Earned badges are stored (kid_badges); rewards
@@ -86,7 +86,8 @@ With `"format": "pdf"` the pages are shown exactly as printed (picture books, sc
 - **Reading tab** — a cover grid of every book with a quiz: search, AR
   level chips (pick one or more), fiction/nonfiction and a "by series" view (series number order).
 - Kids tap their avatar and enter **their PIN** (always required for
-  quizzes), then answer one question per screen. Unfinished quizzes resume.
+  quizzes), then answer one question per screen. **Previous question**
+  goes back to change an answer until they tap **Finish**. Unfinished quizzes resume.
 - Score, pass/fail and **time per quiz and per question** (measured on
   the server) are recorded; kids see their answers and the right answer
   for each one they missed; on **Parent → Reading** parents open any test and see

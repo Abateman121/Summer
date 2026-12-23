@@ -5,7 +5,7 @@
 <section class="quiz-head">
   <p class="muted small">{{ attempt.kid.avatar_emoji }} {{ attempt.kid.name }} · {{ book.title }}</p>
   <div class="progress" aria-label="Question {{ number }} of {{ total }}">
-    <div class="progress-bar" style="width: {{ ((number - 1) * 100 / total)|round|int }}%"></div>
+    <div class="progress-bar" style="width: {{ (answered * 100 / total)|round|int }}%"></div>
   </div>
   <p class="quiz-count">Question {{ number }} of {{ total }}</p>
 </section>
@@ -15,13 +15,27 @@
   <form method="post" action="/reading/attempt/{{ attempt.id }}/answer" class="quiz-options" data-once>
     <input type="hidden" name="question_id" value="{{ question.id }}">
     {% for opt in question.options %}
-      <button type="submit" name="choice" value="{{ loop.index0 }}" class="quiz-option">
+      <button type="submit" name="choice" value="{{ loop.index0 }}" class="quiz-option{% if opt == chosen %} picked{% endif %}">
         <span class="quiz-letter">{{ "ABCDEFGH"[loop.index0] }}</span>
-        <span>{{ opt }}</span>
+        <span>{{ opt }}{% if opt == chosen %} <span class="muted small">← your answer</span>{% endif %}</span>
       </button>
     {% endfor %}
   </form>
 </section>
+{% if number > 1 or chosen %}
+<div class="quiz-steps">
+  {% if number > 1 %}
+  <form method="post" action="/reading/attempt/{{ attempt.id }}/back" data-once>
+    <button type="submit" class="btn btn-ghost">← Previous question</button>
+  </form>
+  {% endif %}
+  {% if chosen %}
+  <form method="post" action="/reading/attempt/{{ attempt.id }}/keep" data-once>
+    <button type="submit" class="btn btn-ghost">Keep my answer →</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
 {% if look_in_book %}
 <p class="quiz-look"><a class="btn btn-ghost" href="/reading/read/{{ book.calibre_id }}?quiz={{ attempt.id }}">📖 Look in the book</a></p>
 {% endif %}

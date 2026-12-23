@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Finish — {{ book.title }} — Choremeleon{% endblock %}
+{% block content %}
+
+<section class="quiz-head">
+  <p class="muted small">{{ attempt.kid.avatar_emoji }} {{ attempt.kid.name }} · {{ book.title }}</p>
+  <div class="progress" aria-label="All {{ total }} questions answered"><div class="progress-bar" style="width: 100%"></div></div>
+</section>
+
+<section class="card quiz-card quiz-finish">
+  <h1 class="quiz-prompt">You answered all {{ total }} questions!</h1>
+  <p>Tap Finish to see your score. After that you can't change your answers.</p>
+  <form method="post" action="/reading/attempt/{{ attempt.id }}/finish" data-once>
+    <button type="submit" class="btn btn-primary">🏁 Finish the quiz</button>
+  </form>
+</section>
+<div class="quiz-steps">
+  <form method="post" action="/reading/attempt/{{ attempt.id }}/back" data-once>
+    <button type="submit" class="btn btn-ghost">← Previous question</button>
+  </form>
+</div>
+{% endblock %}

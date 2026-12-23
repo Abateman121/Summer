@@ -117,6 +117,8 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("chore_completions", "ended_at", "DATETIME"),
     # the sentence in the book that proves a quiz answer (v0.20.0)
     ("quiz_questions", "quote", "TEXT NOT NULL DEFAULT ''"),
+    # "Previous question" in a quiz (v0.21.0)
+    ("quiz_attempts", "parked_json", "TEXT NOT NULL DEFAULT '{}'"),
 ]
 
 _ADDED_INDEXES: list[str] = [

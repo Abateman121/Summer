@@ -379,6 +379,7 @@ class QuizQuestion(Base):
 
 class QuizAttempt(Base):
     """One kid taking one quiz. Unfinished attempts resume where they left off.
+    `current_question_id` can be an answered question the kid went back to.
 
     Timing is measured on the server: `shown_at` is when the current
     question (`current_question_id`) was first shown, so reloading the page
@@ -408,6 +409,9 @@ class QuizAttempt(Base):
     # Choremeleon points paid for this attempt (only the gain over the kid's
     # earlier attempts at the same book; see reading.award_points).
     points_awarded: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Time on questions the kid left with "Previous question" before answering:
+    # JSON {question id: [seconds, book seconds, away seconds]}.
+    parked_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     # Points waiting for the kid's must-do chores to be finished that day (v0.12.0).
     points_held: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 

@@ -5,7 +5,7 @@ Kept free of database and FastAPI imports so they're easy to unit-test.
 from __future__ import annotations
 
 import os
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -177,14 +177,26 @@ BADGES: list[dict] = [
     # Big days and weeks
     {"key": "busy_bee", "name": "Busy Bee", "emoji": "⚡", "points": 3, "description": "Finish 5 chores in one day."},
     {"key": "chore_champion", "name": "Chore Champion", "emoji": "🏆", "points": 10, "description": "Finish 10 chores in one day."},
-    {"key": "hot_week", "name": "Hot Week", "emoji": "📈", "points": 5, "description": "Earn 100 points in one week."},
-    {"key": "whirlwind", "name": "Whirlwind", "emoji": "🌪️", "points": 12, "description": "Earn 200 points in one week."},
+    {"key": "hot_week", "name": "Hot Week", "emoji": "📈", "points": 5, "description": "Earn 100 points in one week (badge rewards don't count)."},
+    {"key": "whirlwind", "name": "Whirlwind", "emoji": "🌪️", "points": 12, "description": "Earn 200 points in one week (badge rewards don't count)."},
     # Reading quizzes
     {"key": "bookworm", "name": "Bookworm", "emoji": "📖", "points": 2, "description": "Pass your first reading quiz."},
     {"key": "perfect_score", "name": "Perfect Score", "emoji": "🎯", "points": 3, "description": "Get 100% on a reading quiz."},
     {"key": "book_stack", "name": "Book Stack", "emoji": "📚", "points": 5, "description": "Pass quizzes on 5 books."},
     {"key": "brainiac", "name": "Brainiac", "emoji": "🧠", "points": 10, "description": "Pass quizzes on 10 books."},
     {"key": "wise_owl", "name": "Wise Owl", "emoji": "🦉", "points": 20, "description": "Pass quizzes on 25 books."},
+    {"key": "library_legend", "name": "Library Legend", "emoji": "🏛️", "points": 30, "description": "Pass quizzes on 50 books."},
+    {"key": "bookasaurus", "name": "Bookasaurus", "emoji": "🦕", "points": 50, "description": "Pass quizzes on 100 books."},
+    {"key": "double_feature", "name": "Double Feature", "emoji": "🍿", "points": 3, "description": "Pass quizzes on 2 books in one day."},
+    {"key": "page_turner", "name": "Page Turner", "emoji": "📑", "points": 5, "description": "Pass quizzes on 3 books in one week."},
+    {"key": "series_star", "name": "Series Star", "emoji": "🧩", "points": 8, "description": "Pass quizzes on 3 books from the same series."},
+    {"key": "big_book_boss", "name": "Big Book Boss", "emoji": "🐘", "points": 10,
+     "description": "Pass the quiz on a really long book (15 AR points or more)."},
+    # First tries only: a retake of the same book doesn't count
+    {"key": "bullseye", "name": "Bullseye", "emoji": "🏹", "points": 5, "description": "Get 100% on your first try at a quiz."},
+    {"key": "hat_trick", "name": "Hat Trick", "emoji": "🎩", "points": 10, "description": "Get 100% on the first try on 3 books."},
+    {"key": "mastermind", "name": "Mastermind", "emoji": "🐲", "points": 25, "description": "Get 100% on the first try on 10 books."},
+    {"key": "on_a_roll", "name": "On a Roll", "emoji": "🎳", "points": 10, "description": "Pass 5 books in a row on the first try."},
     # Other
     {"key": "big_spender", "name": "Big Spender", "emoji": "🎁", "points": 2, "description": "Redeem your first reward."},
     # Earned again for every riddle; the reward is the multiplied chore (app/riddles.py)
@@ -205,7 +217,9 @@ _CHORE_BADGES = [("first_steps", 1), ("helper", 10), ("hard_worker", 25), ("work
 _STREAK_BADGES = [("warming_up", 3), ("week_warrior", 7), ("unstoppable", 14), ("iron_will", 30)]
 _DAY_BADGES = [("busy_bee", 5), ("chore_champion", 10)]
 _WEEK_BADGES = [("hot_week", 100), ("whirlwind", 200)]
-_BOOK_BADGES = [("book_stack", 5), ("brainiac", 10), ("wise_owl", 25)]
+_BOOK_BADGES = [("book_stack", 5), ("brainiac", 10), ("wise_owl", 25), ("library_legend", 50), ("bookasaurus", 100)]
+_FIRST_TRY_BADGES = [("bullseye", 1), ("hat_trick", 3), ("mastermind", 10)]
+_BIG_BOOK = 15  # AR points
 
 
 @dataclass(frozen=True)
@@ -216,6 +230,8 @@ class QuizPass:
     book_id: int
     percent: int
     passed: bool
+    series: str = ""
+    ar_points: float = 0.0
 
 
 def _utc(dt: datetime) -> datetime:
@@ -288,8 +304,36 @@ def badge_earn_times(
             hit(key, next(_utc(c.completed_at) for c in real if to_local_date(_utc(c.completed_at)) == day))
 
     books: set[int] = set()
-    for q in sorted((q for q in quizzes if q.passed and _utc(q.finished_at) >= since), key=lambda q: _utc(q.finished_at)):
+    tried: set[int] = set()  # including tries from before `since`
+    perfect = in_a_row = 0
+    books_on: dict[tuple, set[int]] = defaultdict(set)  # by day, week and series
+    for q in sorted(quizzes, key=lambda q: _utc(q.finished_at)):
+        first_try = q.book_id not in tried
+        tried.add(q.book_id)
+        if _utc(q.finished_at) < since:
+            continue
+        if first_try:
+            in_a_row = in_a_row + 1 if q.passed else 0
+            if in_a_row >= 5:
+                hit("on_a_roll", q.finished_at)
+        if not q.passed:
+            continue
         hit("bookworm", q.finished_at)
+        if first_try and q.percent >= 100:
+            perfect += 1
+            for key, need in _FIRST_TRY_BADGES:
+                if perfect >= need:
+                    hit(key, q.finished_at)
+        if q.ar_points >= _BIG_BOOK:
+            hit("big_book_boss", q.finished_at)
+        day = to_local_date(_utc(q.finished_at))
+        for key, group, need in (("double_feature", ("day", day), 2), ("page_turner", ("week", start_of_week(day)), 3),
+                                 ("series_star", ("series", q.series), 3)):
+            if group == ("series", ""):
+                continue
+            books_on[group].add(q.book_id)
+            if len(books_on[group]) >= need:
+                hit(key, q.finished_at)
         if q.percent >= 100:
             hit("perfect_score", q.finished_at)
         books.add(q.book_id)

@@ -91,7 +91,7 @@ def earned(completions, redemptions=(), quizzes=(), since=SINCE):
 
 
 def test_every_badge_has_a_reward_and_harder_pays_more():
-    assert len(a.BADGES) == 30 and all(b["points"] > 0 for b in a.BADGES if not b.get("repeat"))
+    assert len(a.BADGES) == 40 and all(b["points"] > 0 for b in a.BADGES if not b.get("repeat"))
     for group in (a._POINT_BADGES, a._CHORE_BADGES, a._STREAK_BADGES, a._BOOK_BADGES):
         pts = [a.BADGES_BY_KEY[k]["points"] for k, _ in group]
         assert pts == sorted(pts) and len(set(pts)) == len(pts)
@@ -164,3 +164,33 @@ def test_week_and_day_bounds_follow_tz(monkeypatch):
     d_start, d_end = a.day_bounds(date(2026, 6, 10))
     assert d_start == datetime(2026, 6, 10, 7, tzinfo=timezone.utc)
     assert d_end - d_start == timedelta(days=1)
+
+
+def test_reading_badges_first_tries_series_and_busy_days():
+    from datetime import datetime, timezone
+
+    from app.achievements import QuizPass, badge_earn_times
+
+    def quiz(day, book, percent=100, series="", points=1.0, hour=20):
+        return QuizPass(datetime(2026, 11, day, hour, tzinfo=timezone.utc), book, percent, percent >= 60, series, points)
+
+    def keys(*quizzes, since=datetime(2026, 11, 1, tzinfo=timezone.utc)):
+        return set(badge_earn_times([], [], quizzes, since))
+
+    # 100% on a retake is Perfect Score but not Bullseye, also when the first try is older than the start date.
+    assert keys(quiz(3, 1, 90), quiz(4, 1)) == {"bookworm", "perfect_score"}
+    assert "bullseye" not in keys(quiz(3, 1, 90), quiz(4, 1), since=datetime(2026, 11, 4, tzinfo=timezone.utc))
+    assert "bullseye" in keys(quiz(3, 1))
+    # Nov 2-8 2026 is one week (Monday to Sunday).
+    three = [quiz(2, 1), quiz(4, 2), quiz(8, 3)]
+    assert {"hat_trick", "page_turner"} <= keys(*three) and "double_feature" not in keys(*three)
+    assert "page_turner" not in keys(quiz(2, 1), quiz(4, 2), quiz(9, 3))
+    assert "double_feature" in keys(quiz(2, 1, 70), quiz(2, 2, 70, hour=21))
+    assert "double_feature" not in keys(quiz(2, 1, 70), quiz(2, 1, 80, hour=21))  # same book twice
+    assert "series_star" in keys(*[quiz(d, d, 70, "Wings of Fire") for d in (2, 12, 22)])
+    assert "series_star" not in keys(*[quiz(d, d, 70) for d in (2, 12, 22)])
+    assert "big_book_boss" in keys(quiz(2, 1, 60, points=15)) and "big_book_boss" not in keys(quiz(2, 1, 50, points=20))
+    five = [quiz(d, d, 70) for d in range(1, 6)]
+    assert "on_a_roll" in keys(*five)
+    assert "on_a_roll" not in keys(*five[:3], quiz(4, 9, 20, hour=1), *five[3:])
+    assert "mastermind" in keys(*[quiz(d, d) for d in range(1, 11)])

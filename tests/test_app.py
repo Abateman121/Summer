@@ -307,6 +307,8 @@ def test_reading_quiz_flow_records_score_and_times(client):
     reader.post(attempt_url + "/answer", data={"question_id": questions[0].id, "choice": 0})
     assert "Question 2 of 2" in reader.get(attempt_url).text
     reader.post(attempt_url + "/answer", data={"question_id": questions[1].id, "choice": 0})  # One: wrong
+    assert "Finish the quiz" in reader.get(attempt_url).text
+    reader.post(attempt_url + "/finish")
     result = reader.get(attempt_url).text
     assert "Nice try" in result and "1 / 2" in result  # 50% is under the 60% pass mark
     assert "Right answer: Two" in result and "Right answer: Blue" not in result
@@ -356,6 +358,7 @@ def _take(reader, book_id, choices, kid_id=None, pin="9876"):
     for qid, choice in zip(qids, choices):
         reader.get(url)  # shows the question (answers only count for the question on screen)
         reader.post(url + "/answer", data={"question_id": qid, "choice": choice})
+    reader.post(url + "/finish")
     return int(url.rsplit("/", 1)[1]), qids
 
 

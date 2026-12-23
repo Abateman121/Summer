@@ -80,11 +80,13 @@ def _history(db: Session, kid_id: int):
         select(models.RewardRedemption).where(models.RewardRedemption.kid_id == kid_id)
     ).scalars().all()
     attempts = db.execute(
-        select(models.QuizAttempt).options(selectinload(models.QuizAttempt.quiz))
+        select(models.QuizAttempt).options(selectinload(models.QuizAttempt.quiz).selectinload(models.Quiz.book))
         .where(models.QuizAttempt.kid_id == kid_id, models.QuizAttempt.finished_at.is_not(None))
     ).scalars().all()
     quizzes = [
-        achievements.QuizPass(a.finished_at, a.quiz.book_id, a.percent, bool(a.passed)) for a in attempts
+        achievements.QuizPass(
+            a.finished_at, a.quiz.book_id, a.percent, bool(a.passed), a.quiz.book.series or "", a.quiz.book.ar_points or 0.0
+        ) for a in attempts
     ]
     return completions, redemptions, quizzes
 

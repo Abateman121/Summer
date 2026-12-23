@@ -144,6 +144,7 @@ def test_quiz_clock_pauses_when_the_screen_is_off(client, shelf, monkeypatch):  
     client.post(f"{clock}&on=0")  # the old page's goodbye arrives late: ignored
     client.get(url); later(8)
     client.post(f"{url}/answer", data={"question_id": q2, "choice": 0})  # no reports: plain time
+    client.post(f"{url}/finish")
     with _db() as db:
         attempt = db.get(models.QuizAttempt, attempt.id)
         first, second = sorted(attempt.answers, key=lambda x: x.id)
@@ -203,6 +204,9 @@ def test_missed_question_opens_the_book_at_the_sentence(client, shelf, tmp_path)
         zf.writestr("OEBPS/ch 2.xhtml", "<html><body><p><b>T</b>he brave fox&nbsp;ran \u201cover\u201d the <i>hill</i> at dawn.</p></body></html>")
     quote = "The brave fox ran over the hill at dawn."
     assert booksearch.locate(tmp_path / "7001.epub", quote) == {"files": ["OEBPS/ch 2.xhtml"], "text": "thebravefoxranoverthehillatdawn"}
+    with zipfile.ZipFile(tmp_path / "7009.epub", "w") as zf:  # chapters without a file extension
+        zf.writestr("OEBPS/content/chapter1", "<?xml version='1.0'?><html><body>The brave fox ran over the hill at dawn.</body></html>")
+    assert booksearch.locate(tmp_path / "7009.epub", quote)["files"] == ["OEBPS/content/chapter1"]
     # Only part of it is there: a long enough piece still finds the page.
     assert booksearch.locate(tmp_path / "7001.epub", "Once, " + quote)["text"].startswith("thebravefox")
     assert booksearch.locate(tmp_path / "7001.epub", "Nothing like this is in the book at all") is None
@@ -225,6 +229,7 @@ def test_missed_question_opens_the_book_at_the_sentence(client, shelf, tmp_path)
         client.get(url)  # shows the question
         right = options.index(answer)
         client.post(f"{url}/answer", data={"question_id": qid, "choice": 1 - right if qid == qs[0][0] else right})
+    client.post(f"{url}/finish")
     page = client.get(url).text
     assert quote in page and see in page and page.count("/see/") == 1
     book = client.get(see)
@@ -248,3 +253,51 @@ def test_missed_question_opens_the_book_at_the_sentence(client, shelf, tmp_path)
     _sign_in(client, a, "1111")
     client.post(f"/reading/book/{books[7001]}/start")
     assert "error=" in client.get(see, follow_redirects=False).headers["location"]
+
+
+def test_previous_question_changes_an_answer_before_finishing(client, shelf, monkeypatch):  # noqa: F811
+    (a, _, _), books = shelf
+    now = [reading._utcnow()]
+    monkeypatch.setattr(reading, "_utcnow", lambda: now[0])
+
+    def show(after=0):
+        page = client.get(url).text
+        now[0] += timedelta(seconds=after)
+        return page
+
+    _sign_in(client, a, "1111")
+    url = client.post(f"/reading/book/{books[7001]}/start", follow_redirects=False).headers["location"]
+    with _db() as db:
+        q1, q2 = [q.id for q in db.get(models.QuizAttempt, int(url.rsplit("/", 1)[1])).quiz.questions]
+    first = show(5)
+    assert "Previous question" not in first and "Keep my answer" not in first
+    client.post(f"{url}/back")  # nothing before the first question
+    client.post(f"{url}/finish")  # and nothing to finish yet
+    assert "Question 1 of 2" in show()
+    client.post(f"{url}/answer", data={"question_id": q1, "choice": 0})  # Red: a slip
+    assert "Question 2 of 2" in show(7)
+    client.post(f"{url}/back")
+    page = show(3)
+    assert "Question 1 of 2" in page and "your answer" in page and "Right answer" not in page
+    client.post(f"{url}/answer", data={"question_id": q2, "choice": 0})  # not the question on screen
+    client.post(f"{url}/keep")
+    assert "Question 2 of 2" in show(1)
+    client.post(f"{url}/back"); show(2)
+    client.post(f"{url}/answer", data={"question_id": q1, "choice": 1})  # Blue: fixed
+    show(4)
+    client.post(f"{url}/keep")  # not answered yet: stays
+    client.post(f"{url}/answer", data={"question_id": q2, "choice": 0})
+    assert "Finish the quiz" in show()
+    client.post(f"{url}/back"); show(6)  # the last question can be changed too
+    client.post(f"{url}/answer", data={"question_id": q2, "choice": 1})
+    with _db() as db:
+        assert db.get(models.QuizAttempt, int(url.rsplit("/", 1)[1])).finished_at is None
+    show()
+    client.post(f"{url}/finish")
+    client.post(f"{url}/back")  # too late now
+    client.post(f"{url}/answer", data={"question_id": q1, "choice": 0})
+    with _db() as db:
+        attempt = db.get(models.QuizAttempt, int(url.rsplit("/", 1)[1]))
+        assert attempt.finished_at and attempt.correct == 2 and attempt.percent == 100
+        assert [(x.question_id, x.chosen, x.seconds) for x in attempt.answers] == [(q1, "Blue", 10), (q2, "Two", 18)]
+        assert attempt.seconds == 28
