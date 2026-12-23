@@ -194,3 +194,34 @@ def test_reading_badges_first_tries_series_and_busy_days():
     assert "on_a_roll" in keys(*five)
     assert "on_a_roll" not in keys(*five[:3], quiz(4, 9, 20, hour=1), *five[3:])
     assert "mastermind" in keys(*[quiz(d, d) for d in range(1, 11)])
+
+
+def test_badge_progress_shows_steps_so_far():
+    from datetime import datetime, timedelta, timezone
+
+    from app.achievements import QuizPass, badge_earn_times
+
+    now = datetime.now(timezone.utc)
+    quizzes = [QuizPass(now - timedelta(days=30 * i), i, 100, True, "Hatchet" if i < 2 else "", 1.0) for i in range(4)]
+    progress = {}
+    badge_earn_times([], [], quizzes, now - timedelta(days=200), progress)
+    assert progress["book_stack"] == (4, 5) and progress["brainiac"] == (4, 10)
+    assert progress["hat_trick"] == (3, 3) and progress["on_a_roll"] == (4, 5) and progress["series_star"] == (2, 3)
+    assert progress["double_feature"] == (1, 2) and progress["page_turner"] == (1, 3)
+    assert progress["whirlwind"] == (0, 200) and progress["week_warrior"] == (0, 7)
+    assert not {"bookworm", "bullseye", "big_book_boss", "champion_of_week", "riddle_breaker"} & set(progress)
+
+
+def test_deductions_lower_points_badges():
+    from datetime import datetime, timedelta, timezone
+
+    from app.achievements import badge_earn_times
+
+    now = datetime.now(timezone.utc)
+    rows = [models.ChoreCompletion(points_earned=60, status="approved", completed_at=now - timedelta(seconds=s)) for s in (3, 1)]
+    minus = [models.Deduction(points=-30, created_at=now - timedelta(seconds=2))]
+    progress = {}
+    earned = badge_earn_times(rows, [], [], now - timedelta(days=30), progress, minus)
+    assert "half_century" in earned and "hot_week" not in earned
+    assert progress["hot_week"] == (90, 100)
+    assert "hot_week" in badge_earn_times(rows, [], [], now - timedelta(days=30))

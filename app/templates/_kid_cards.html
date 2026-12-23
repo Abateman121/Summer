@@ -18,6 +18,7 @@
         {% else %}
           This week +{{ entry.weekly_earned }}{% if entry.weekly_deducted %} &middot; {{ entry.weekly_deducted }} deducted{% endif %}
           = <strong>{{ '%+d' % entry.weekly }}</strong>
+          {% if entry.weekly_bonus %}&middot; +{{ entry.weekly_bonus }} bonus{% endif %}
           {% if entry.weekly_spent %}&middot; {{ entry.weekly_spent }} redeemed{% endif %}
         {% endif %}
       </div>

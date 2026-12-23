@@ -28,7 +28,7 @@
   </nav>
   <table class="history-table week-results">
     <thead>
-      <tr><th></th><th>Kid</th><th>Score</th><th>Earned</th><th>Redeemed</th><th>Deducted</th><th>Badges</th><th>Payday</th></tr>
+      <tr><th></th><th>Kid</th><th>Score</th><th>Earned</th><th>Bonus</th><th>Redeemed</th><th>Deducted</th><th>Badges</th><th>Payday</th></tr>
     </thead>
     <tbody>
       {% for r in week_results %}
@@ -37,6 +37,7 @@
           <td>{{ r.kid.avatar_emoji }} {{ r.kid.name }}</td>
           <td><strong>{{ '%+d' % r.points }}</strong></td>
           <td>+{{ r.earned }}</td>
+          <td>{{ '+%d' % r.bonus if r.bonus else '0' }}</td>
           <td>{{ '−%d' % r.spent if r.spent else '0' }}</td>
           <td>{{ r.deducted if r.deducted else '0' }}</td>
           <td>{% for b in r.badges %}<span title="{{ b.description }}">{{ b.emoji }} {{ b.name }}</span>{% if not loop.last %}<br>{% endif %}{% else %}<span class="muted">—</span>{% endfor %}</td>
@@ -45,7 +46,7 @@
       {% endfor %}
     </tbody>
   </table>
-  <p class="muted small">Score ranks like the home leaderboard: points earned that week plus deductions (redeeming doesn't lower it). Champion of the Week goes to whoever earned the most chore and quiz points Monday to Sunday.</p>
+  <p class="muted small">Score ranks like the home leaderboard: points earned that week plus deductions (redeeming doesn't lower it, and bonus points don't raise it). Champion of the Week goes to whoever earned the most chore and quiz points Monday to Sunday.</p>
 </section>
 
 <section class="card">
@@ -71,7 +72,7 @@
               {% else %}<span class="status-tag status-denied">denied</span>{% endif %}
               {% if c.denial_reason %}<div class="muted small">{{ c.denial_reason }}</div>{% endif %}
             </td>
-            <td class="pts-earn">{{ '%+d' % (c.points_earned or 0) }}</td>
+            <td class="pts-earn">{{ '%+d' % (c.points_earned or 0) }}{% if c.status == 'approved' and c.base_points is not none and c.points_earned > c.base_points %}<div class="muted small">{{ c.points_earned - c.base_points }} bonus</div>{% endif %}</td>
             <td class="note">{{ c.note or '' }}</td>
             <td>
               {% if c.status == 'approved' %}
@@ -83,6 +84,7 @@
                            class="pending-pts history-pts"
                            title="New point value (can be negative)"
                            aria-label="New point value">
+                    {% if not c.chore.is_award %}<label class="count-extra" title="Every point counts toward badges and the week"><input type="checkbox" name="count_extra"> Count the extra too</label>{% endif %}
                     <button type="submit" class="btn btn-undo" title="Save new point value">✏️</button>
                   </form>
                   <form method="post" action="/parent/undo-completion/{{ c.id }}"

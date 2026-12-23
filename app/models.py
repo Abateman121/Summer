@@ -87,6 +87,9 @@ class Chore(Base):
     # Timed chores: the kid enters a start and end time at least this far apart
     # (see app/timed.py). None = no times needed.
     min_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Points a parent hands out (e.g. "Parent Bonus Points"): whatever amount is
+    # given counts in full, also above the chore's own value.
+    is_award: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # Internal chores the app logs itself (e.g. "Reading quiz" points); hidden
     # from the chore lists and protected from edit/delete, since deleting a
     # chore deletes its completions.
@@ -141,6 +144,10 @@ class ChoreCompletion(Base):
     # request and approval doesn't shift the value the kid sees. Nullable
     # so a pending request can be stored before the value is known.
     points_earned: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # What the chore itself is worth. Anything above it is bonus: it can be
+    # spent but doesn't count toward badges, streaks or weekly totals (see
+    # achievements.counted_points). None = from before v0.22.0, all counts.
+    base_points: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completed_at: Mapped[datetime] = mapped_column(
         DateTime, default=_utcnow, nullable=False, index=True
     )

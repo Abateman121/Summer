@@ -47,15 +47,27 @@ def _approved_only(
     return [c for c in completions if c.status == models.STATUS_APPROVED]
 
 
+def counted_points(c: models.ChoreCompletion) -> int:
+    """The points that count toward badges, streaks and weekly totals: up to
+    what the chore is worth. Points above that are bonus, only for spending."""
+    points = c.points_earned or 0
+    base = getattr(c, "base_points", None)
+    return points if base is None else min(points, base)
+
+
+def bonus_points(c: models.ChoreCompletion) -> int:
+    return (c.points_earned or 0) - counted_points(c)
+
+
 def _done(
     completions: Iterable[models.ChoreCompletion],
 ) -> list[models.ChoreCompletion]:
-    """Approved completions that actually earned points.
+    """Approved completions that actually earned points (bonus points alone don't count).
 
     A completion a parent adjusted down to 0 (or below) is not "a chore
     done": it must not keep a streak alive or count toward badges.
     """
-    return [c for c in _approved_only(completions) if (c.points_earned or 0) > 0]
+    return [c for c in _approved_only(completions) if counted_points(c) > 0]
 
 
 def compute_balance(
@@ -146,7 +158,8 @@ def longest_streak_reached(days: set[date], length: int) -> date | None:
 # badges are earned once; weekly ones (Champion / Reader of the Week) can be
 # earned again every week, at the reset. Earned badges are stored by
 # app/badges.py; this module only works out *when* each one was reached.
-# Reward points never count toward any badge, and only activity since the
+# Bonus points (badge rewards, riddles, extra from a parent) never count
+# toward any badge, and only activity since the
 # "badges since" date counts (a fresh start when this version went live).
 
 BADGE_REWARD_CHORE = "Badge reward"  # hidden system chore the rewards are logged against
@@ -177,8 +190,8 @@ BADGES: list[dict] = [
     # Big days and weeks
     {"key": "busy_bee", "name": "Busy Bee", "emoji": "⚡", "points": 3, "description": "Finish 5 chores in one day."},
     {"key": "chore_champion", "name": "Chore Champion", "emoji": "🏆", "points": 10, "description": "Finish 10 chores in one day."},
-    {"key": "hot_week", "name": "Hot Week", "emoji": "📈", "points": 5, "description": "Earn 100 points in one week (badge rewards don't count)."},
-    {"key": "whirlwind", "name": "Whirlwind", "emoji": "🌪️", "points": 12, "description": "Earn 200 points in one week (badge rewards don't count)."},
+    {"key": "hot_week", "name": "Hot Week", "emoji": "📈", "points": 5, "description": "Earn 100 points in one week (bonus points don't count)."},
+    {"key": "whirlwind", "name": "Whirlwind", "emoji": "🌪️", "points": 12, "description": "Earn 200 points in one week (bonus points don't count)."},
     # Reading quizzes
     {"key": "bookworm", "name": "Bookworm", "emoji": "📖", "points": 2, "description": "Pass your first reading quiz."},
     {"key": "perfect_score", "name": "Perfect Score", "emoji": "🎯", "points": 3, "description": "Get 100% on a reading quiz."},
@@ -204,7 +217,7 @@ BADGES: list[dict] = [
      "description": "Be the first to solve a riddle and do its secret chore."},
     # Weekly: earned again every week, when the week resets
     {"key": "champion_of_week", "name": "Champion of the Week", "emoji": "🥇", "points": 10, "weekly": True,
-     "description": "Most points of everyone in a week (ties all win)."},
+     "description": "First on the weekly leaderboard, after deductions (ties all win)."},
     {"key": "reader_of_week", "name": "Reader of the Week", "emoji": "📘", "points": 5, "weekly": True,
      "description": "Most reading quiz points in a week (ties all win)."},
 ]
@@ -252,12 +265,19 @@ def badge_earn_times(
     redemptions: Iterable,
     quizzes: Iterable[QuizPass],
     since: datetime,
+    progress: dict[str, tuple[int, int]] | None = None,
+    deductions: Iterable[models.Deduction] = (),
 ) -> dict[str, datetime]:
     """When each one-time badge was first reached: {key: datetime}.
 
     Counts only approved rows at or after `since`. Points come from chores
     and reading quizzes; chores done, streaks and busy days only from real
-    chores (approved, more than 0 points); badge rewards count for nothing.
+    chores (approved, more than 0 points); bonus points count for nothing.
+    `deductions` lower the running and weekly points (a badge already reached
+    stays earned).
+
+    `progress`, when given, is filled with {key: (have, need)} as of now for
+    the badges that take more than one step.
     """
     since = _utc(since)
     rows = sorted(
@@ -273,9 +293,19 @@ def badge_earn_times(
     done = 0
     per_day: Counter[date] = Counter()
     per_week: Counter[date] = Counter()
+    minus = sorted(((_utc(d.created_at), d.points) for d in deductions), reverse=True)
+
+    def deduct(until: datetime | None = None) -> None:
+        nonlocal running
+        while minus and (until is None or minus[-1][0] <= until):
+            when, points = minus.pop()
+            running += points
+            per_week[start_of_week(to_local_date(when))] += points
+
     for c in rows:
         when = _utc(c.completed_at)
-        pts = c.points_earned or 0
+        deduct(until=when)
+        pts = counted_points(c)
         running += pts
         for key, need in _POINT_BADGES:
             if running >= need:
@@ -296,7 +326,9 @@ def badge_earn_times(
                 if per_day[day] >= need:
                     hit(key, when)
 
-    real = [c for c in rows if _kind(c) == "chore" and (c.points_earned or 0) > 0]
+    deduct()
+
+    real = [c for c in rows if _kind(c) == "chore" and counted_points(c) > 0]
     days = {to_local_date(_utc(c.completed_at)) for c in real}
     for key, length in _STREAK_BADGES:
         day = longest_streak_reached(days, length)
@@ -347,6 +379,21 @@ def badge_earn_times(
     )
     if first_reward is not None:
         hit("big_spender", first_reward)
+
+    if progress is not None:
+        today = local_today()
+        week = start_of_week(today)
+        for steps, have in (
+            (_POINT_BADGES, running), (_CHORE_BADGES, done), (_STREAK_BADGES, streak_from_days(days, today)),
+            (_DAY_BADGES, per_day[today]), (_WEEK_BADGES, per_week[week]), (_BOOK_BADGES, len(books)),
+            (_FIRST_TRY_BADGES, perfect), ([("on_a_roll", 5)], in_a_row),
+            ([("double_feature", 2)], len(books_on[("day", today)])),
+            ([("page_turner", 3)], len(books_on[("week", week)])),
+            ([("series_star", 3)], max((len(b) for g, b in books_on.items() if g[0] == "series"), default=0)),
+        ):
+            for key, need in steps:
+                if need > 1:
+                    progress[key] = (min(max(have, 0), need), need)
     return earned
 
 
@@ -355,11 +402,19 @@ def week_points(completions: Iterable, week_start: datetime, week_end: datetime,
     """A kid's points in [week_start, week_end) for the weekly badges (no badge rewards)."""
     lo = max(_utc(week_start), _utc(since))
     return sum(
-        c.points_earned or 0
+        counted_points(c)
         for c in _approved_only(completions)
         if lo <= _utc(c.completed_at) < _utc(week_end)
         and _kind(c) != "reward" and (not quiz_only or _kind(c) == "quiz")
     )
+
+
+def week_score(completions: Iterable, deductions: Iterable[models.Deduction],
+               week_start: datetime, week_end: datetime) -> int:
+    """The weekly leaderboard's score: points that count plus deductions (negative)."""
+    lo, hi = _utc(week_start), _utc(week_end)
+    return sum(counted_points(c) for c in _approved_only(completions) if lo <= _utc(c.completed_at) < hi) + sum(
+        d.points for d in deductions if lo <= _utc(d.created_at) < hi)
 
 
 def weekly_winners(totals: dict[int, int]) -> list[int]:

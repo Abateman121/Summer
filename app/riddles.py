@@ -123,7 +123,7 @@ def solve(db: Session, completion: models.ChoreCompletion) -> models.Riddle | No
     spec = achievements.BADGES_BY_KEY[BADGE_KEY]
     bonus = models.ChoreCompletion(
         kid_id=completion.kid_id, chore_id=_bonus_chore(db).id,
-        points_earned=total_points(points, riddle.multiplier) - points, completed_at=when,
+        points_earned=total_points(points, riddle.multiplier) - points, base_points=0, completed_at=when,
         note=f"{spec['emoji']} {completion.chore.name} ×{riddle.multiplier:g}"[:256],
         status=models.STATUS_APPROVED,
     )

@@ -1062,7 +1062,7 @@ body.embed,
 /* --------------------------------------------------------------------------
    v0.3.0: this-week stats, savings goals, daily chores, admin pages
    -------------------------------------------------------------------------- */
-.week-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.week-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; margin-bottom: 8px; }
 .week-stat { text-align: center; padding: 10px 4px; border-radius: var(--radius-sm); background: var(--bg); border: 1px solid var(--border); }
 .week-stat .stat-num { font-size: 1.3rem; font-weight: 700; }
 .week-stat .stat-label { font-size: 0.75rem; color: var(--text-muted); }
@@ -1449,6 +1449,13 @@ h1 { color: var(--text); }
 .badge-reward { margin-top: 4px; font-size: 0.75rem; font-weight: 700; color: var(--reward-dark); }
 :root[data-theme="dark"] .badge-reward { color: var(--reward); }
 .badge-emoji { position: relative; }
+.count-extra { display: inline-flex; align-items: center; gap: 4px; font-size: 0.8rem; white-space: nowrap; }
+.count-extra input { width: auto; margin: 0; }
+/* A badge the kid has started on: only its picture stays faded */
+.badge-going { opacity: 1; filter: none; }
+.badge-going .badge-emoji { opacity: 0.55; filter: grayscale(60%); }
+.badge-progress { height: 6px; margin-top: 6px; }
+.badge-count-up { font-size: 0.7rem; font-weight: 700; margin-top: 2px; }
 .badge-count {
   position: absolute; top: -6px; right: -10px; font-size: 0.7rem; font-weight: 800; padding: 1px 5px;
   border-radius: 999px; background: var(--gold); color: #1e1b2e;

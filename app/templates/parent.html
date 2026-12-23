@@ -83,6 +83,7 @@
                      title="Points to award (default for this chore: {{ c.chore.points }})"
                      aria-label="Points to award">
               <span class="pending-pts-label">pts</span>
+              {% if not c.chore.is_award %}<label class="count-extra" title="Points above {{ c.chore.points }} count toward badges and the week too"><input type="checkbox" name="count_extra"> Count the extra too</label>{% endif %}
               <button type="submit" class="btn btn-primary">✅ Approve</button>
             </form>
             <form method="post" action="/parent/deny-completion/{{ c.id }}"
@@ -162,6 +163,9 @@
         <label for="cc-pts">Points override (optional)</label>
         <input type="number" name="points_override" id="cc-pts" min="0" step="1"
                placeholder="Leave blank to use the chore's default points">
+      </div>
+      <div class="form-row form-row-checkbox">
+        <label><input type="checkbox" name="count_extra"> Count the extra too (otherwise points above the chore's value are bonus: only for spending)</label>
       </div>
       <div class="form-row">
         <label for="cc-note">Note (optional)</label>

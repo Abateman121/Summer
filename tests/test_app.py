@@ -745,10 +745,10 @@ def test_riddle_note_pays_first_solver_and_undo_reopens(client):
     assert "RiddleA broke the riddle!" in TestClient(app).get("/").text
     client.post(f"/parent/approve-completion/{late}")
     assert earned(b) == [5] and badge_count(b) == 0  # closed once solved
-    with _db() as db:  # counts for Champion, not for Reader
+    with _db() as db:  # chores count for Champion (not Reader): 4 + 5; the extra 1 and the riddle's 12 are bonus
         rows = db.execute(select(models.ChoreCompletion).where(models.ChoreCompletion.kid_id == a)).scalars().all()
         start, end = achievements.week_bounds()
-        assert achievements.week_points(rows, start, end, start) == 22
+        assert achievements.week_points(rows, start, end, start) == 9
         assert achievements.week_points(rows, start, end, start, quiz_only=True) == 0
 
     # The bonus follows a correction; undo takes everything back and reopens it
@@ -1112,3 +1112,82 @@ def test_timed_chore_keeps_times_while_waiting(client, monkeypatch):
     # The digest has the times too
     with _db() as db:
         assert "Timed wait, 9:00 AM – 9:15 AM (15 min)" in str(notify.build_digest(db))
+
+
+def test_bonus_points_are_spent_but_not_counted(client):
+    from app import achievements, main, reading
+
+    with _db() as db:
+        kid = models.Kid(name="BonusKid")
+        chore = models.Chore(name="Rake leaves", points=10)
+        extra = models.Chore(name="House points", points=1, is_award=True)
+        db.add_all([kid, chore, extra])
+        db.flush()
+        # From before bonus points were kept apart: all of it counts.
+        old = models.ChoreCompletion(kid_id=kid.id, chore_id=chore.id, points_earned=15)
+        db.add(old)
+        db.commit()
+        kid_id, chore_id, extra_id, old_id = kid.id, chore.id, extra.id, old.id
+
+    def totals():
+        with _db() as db:
+            row = next(r for r in main._leaderboard(db) if r["kid"].id == kid_id)
+            return row["balance"], row["weekly_earned"], row["weekly_bonus"]
+
+    def award(chore, points="", **more):
+        r = client.post("/parent/complete-chore", data={"kid_id": kid_id, "chore_id": chore, "points_override": points, **more})
+        with _db() as db:
+            return r.text, db.execute(select(func.max(models.ChoreCompletion.id)).where(
+                models.ChoreCompletion.kid_id == kid_id)).scalar_one()
+
+    assert totals() == (15, 15, 0)
+    page, raised = award(chore_id, "30")
+    assert "20 of them are bonus" in page
+    assert totals() == (45, 25, 20)
+    award(chore_id, "4")  # less than it is worth: counts as given
+    assert totals() == (49, 29, 20)
+    award(extra_id, "5")
+    assert totals() == (54, 34, 20)  # a parent award counts in full
+    client.post(f"/parent/adjust-completion/{raised}", data={"new_points": "8"})
+    assert totals() == (32, 32, 0)
+    client.post(f"/parent/adjust-completion/{old_id}", data={"new_points": "18"})  # only the raise is bonus
+    assert totals() == (35, 32, 3)
+    client.post(f"/parent/adjust-completion/{old_id}", data={"new_points": "18", "count_extra": "on"})
+    assert totals() == (35, 35, 0)
+    client.post(f"/parent/undo-completion/{raised}")
+    assert totals() == (27, 27, 0)
+    page, _ = award(chore_id, "15", count_extra="on")
+    assert "of them are bonus" not in page and totals() == (42, 42, 0)
+    award(chore_id, "18")
+    assert totals() == (60, 52, 8)
+    parent = client.get("/parent").text
+    assert "Count the extra too" in parent and "Count the extra too" in client.get("/parent/history").text
+    page = client.get(f"/kid/{kid_id}").text
+    assert "Bonus points are yours to spend" in page and "(all bonus)" in page and "badge-count-up" in page
+    bonus = totals()[2]  # opening the page paid badge rewards, which are bonus too
+    assert totals()[1] == 52 and bonus > 8 and f"+{bonus} bonus" in client.get("/").text
+    # A chore that is only bonus doesn't make a day count as a chore day.
+    bonus_only = models.ChoreCompletion(
+        points_earned=5, base_points=0, status=models.STATUS_APPROVED, completed_at=reading._utcnow())
+    assert achievements.done_days([bonus_only]) == set()
+
+
+def test_champion_badge_follows_the_board(client):
+    from datetime import timedelta
+
+    from app import achievements, badges, notify
+
+    with _db() as db:
+        first, second = models.Kid(name="NetFirst"), models.Kid(name="GrossFirst")
+        chore = models.Chore(name="Champion chore", points=9000)
+        db.add_all([first, second, chore])
+        db.flush()
+        start, _ = achievements.week_bounds(achievements.local_today() - timedelta(days=7))
+        for kid, pts in ((first, 8000), (second, 9000)):
+            db.add(models.ChoreCompletion(kid_id=kid.id, chore_id=chore.id, points_earned=pts, base_points=9000,
+                                          completed_at=start + timedelta(hours=9)))
+        db.add(models.Deduction(kid_id=second.id, points=-2000, category="x", created_at=start + timedelta(hours=10)))
+        notify.set_setting(db, "badges_weekly_settled", "")
+        db.commit()
+        won = {b.kid_id for b in badges.sync_all(db) if b.badge_key == "champion_of_week" and b.period == achievements.to_local_date(start).isoformat()}
+        assert first.id in won and second.id not in won

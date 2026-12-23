@@ -260,7 +260,7 @@ def award_points(db: Session, attempt: models.QuizAttempt) -> int:
         return 0
     attempt.points_awarded += gain
     db.add(models.ChoreCompletion(
-        kid_id=attempt.kid_id, chore_id=quiz_chore(db).id, points_earned=gain,
+        kid_id=attempt.kid_id, chore_id=quiz_chore(db).id, points_earned=gain, base_points=gain,
         note=f"📖 {book.title}: {attempt.percent}%"[:256], status=models.STATUS_APPROVED,
     ))
     db.flush()  # the session doesn't autoflush; the next award must see this one

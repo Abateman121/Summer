@@ -23,6 +23,7 @@ from app import achievements, models, notify
 
 log = logging.getLogger("summer.badges")
 
+DEDUCT_SINCE_KEY = "badges_deduct_since"
 SINCE_KEY = "badges_since"
 
 
@@ -30,14 +31,20 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def badges_since(db: Session) -> datetime:
-    """When badge counting started; set to now on first use (caller commits)."""
-    raw = notify.get_setting(db, SINCE_KEY)
+def _since(db: Session, key: str) -> datetime:
+    """A stored start time; set to now on first use (caller commits)."""
+    raw = notify.get_setting(db, key)
     if raw:
         return datetime.fromisoformat(raw)
     now = _utcnow()
-    notify.set_setting(db, SINCE_KEY, now.isoformat())
+    notify.set_setting(db, key, now.isoformat())
+    db.flush()  # so the next lookup in this session finds it
     return now
+
+
+def badges_since(db: Session) -> datetime:
+    """When badge counting started."""
+    return _since(db, SINCE_KEY)
 
 
 def reward_chore(db: Session) -> models.Chore:
@@ -62,13 +69,23 @@ def _award(db: Session, kid_id: int, key: str, period: str, when: datetime) -> m
     db.add(badge)
     if spec["points"]:
         db.add(models.ChoreCompletion(
-            kid_id=kid_id, chore_id=reward_chore(db).id, points_earned=spec["points"],
+            kid_id=kid_id, chore_id=reward_chore(db).id, points_earned=spec["points"], base_points=0,
             completed_at=when, note=f"{spec['emoji']} Badge: {spec['name']}"[:256],
             status=models.STATUS_APPROVED,
         ))
     db.flush()
     log.info("kid %s earned badge %s %s (+%s)", kid_id, key, period, spec["points"])
     return badge
+
+
+def _deductions(db: Session, kid_id: int) -> list[models.Deduction]:
+    return list(db.execute(select(models.Deduction).where(models.Deduction.kid_id == kid_id)).scalars())
+
+
+def _badge_deductions(db: Session, kid_id: int) -> list[models.Deduction]:
+    """Deductions that lower the points badges: from v0.22.0 on, not older ones."""
+    since = _since(db, DEDUCT_SINCE_KEY)
+    return [d for d in _deductions(db, kid_id) if achievements._utc(d.created_at) >= since]
 
 
 def _history(db: Session, kid_id: int):
@@ -97,7 +114,7 @@ def sync_kid(db: Session, kid: models.Kid, since: datetime) -> list[models.KidBa
         select(models.KidBadge.badge_key).where(models.KidBadge.kid_id == kid.id, models.KidBadge.period == "")
     ).scalars())
     completions, redemptions, quizzes = _history(db, kid.id)
-    times = achievements.badge_earn_times(completions, redemptions, quizzes, since)
+    times = achievements.badge_earn_times(completions, redemptions, quizzes, since, deductions=_badge_deductions(db, kid.id))
     return [
         _award(db, kid.id, key, "", when)
         for key, when in sorted(times.items(), key=lambda kv: kv[1])
@@ -117,12 +134,14 @@ def sync_weekly(db: Session, kids: list[models.Kid], since: datetime) -> list[mo
     week = achievements.start_of_week(achievements.to_local_date(since))
     this_week = achievements.start_of_week()
     history = {k.id: _history(db, k.id)[0] for k in kids}
+    minus = {k.id: _deductions(db, k.id) for k in kids}
     while week < this_week:
         if not settled or week.isoformat() > settled:
             start, end = achievements.week_bounds(week)
             for key, quiz_only in (("champion_of_week", False), ("reader_of_week", True)):
                 totals = {
-                    k.id: achievements.week_points(history[k.id], start, end, since, quiz_only=quiz_only)
+                    k.id: achievements.week_points(history[k.id], start, end, since, quiz_only=True)
+                    if quiz_only else achievements.week_score(history[k.id], minus[k.id], start, end)
                     for k in kids
                 }
                 for kid_id in achievements.weekly_winners(totals):
@@ -150,8 +169,11 @@ def sync_all(db: Session) -> list[models.KidBadge]:
 
 
 def badge_board(db: Session, kid: models.Kid) -> list[dict]:
-    """Every badge for the kid page: earned (date, reward) or still locked."""
+    """Every badge for the kid page: earned (date, reward) or still locked,
+    with `progress` (have, need) while it's being worked on."""
     rows = db.execute(select(models.KidBadge).where(models.KidBadge.kid_id == kid.id)).scalars().all()
+    progress: dict[str, tuple[int, int]] = {}
+    achievements.badge_earn_times(*_history(db, kid.id), badges_since(db), progress, _badge_deductions(db, kid.id))
     board = []
     for spec in achievements.BADGES:
         mine = sorted((r for r in rows if r.badge_key == spec["key"]), key=lambda r: r.earned_at)
@@ -162,5 +184,6 @@ def badge_board(db: Session, kid: models.Kid) -> list[dict]:
             "earned": bool(mine),
             "earned_at": mine[-1].earned_at if mine else None,
             "count": len(mine),
+            "progress": None if mine else progress.get(spec["key"]),
         })
     return board

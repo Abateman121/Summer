@@ -82,11 +82,12 @@
   <h2 class="section-title">📅 This week</h2>
   <div class="week-stats">
     <div class="week-stat week-earned"><div class="stat-num">+{{ this_week.earned }}</div><div class="stat-label">earned</div></div>
+    {% if this_week.bonus %}<div class="week-stat week-earned"><div class="stat-num">+{{ this_week.bonus }}</div><div class="stat-label">bonus</div></div>{% endif %}
     <div class="week-stat week-spent"><div class="stat-num">−{{ this_week.spent }}</div><div class="stat-label">redeemed</div></div>
     <div class="week-stat week-deducted"><div class="stat-num">{{ this_week.deducted if this_week.deducted else '0' }}</div><div class="stat-label">deducted</div></div>
     <div class="week-stat week-net"><div class="stat-num">{{ '%+d' % this_week.net }}</div><div class="stat-label">net</div></div>
   </div>
-  <p class="muted small">{{ week_label() }}. Ranking score this week: {{ '%+d' % (this_week.earned + this_week.deducted) }} (redeeming doesn't lower your rank).</p>
+  <p class="muted small">{{ week_label() }}. Ranking score this week: {{ '%+d' % (this_week.earned + this_week.deducted) }} (redeeming doesn't lower your rank).{% if this_week.bonus %} Bonus points are yours to spend, but they don't count toward your rank or badges.{% endif %}</p>
 </section>
 
 <section class="card">
@@ -128,11 +129,15 @@
   <h2 class="section-title">🎖️ Badges <span class="muted small">{{ badges|selectattr('earned')|list|length }} of {{ badges|length }} · each one pays bonus points</span></h2>
   <div class="badges">
     {% for b in badges %}
-      <div class="badge {% if b.earned %}badge-earned{% else %}badge-locked{% endif %}"
+      <div class="badge {% if b.earned %}badge-earned{% else %}badge-locked{% if b.progress and b.progress[0] %} badge-going{% endif %}{% endif %}"
            title="{{ b.description }}{% if b.earned and b.earned_at %} (Earned {{ b.earned_at | humantime }}){% endif %}">
         <div class="badge-emoji">{{ b.emoji }}{% if (b.weekly or b.repeat) and b.count > 1 %}<span class="badge-count">×{{ b.count }}</span>{% endif %}</div>
         <div class="badge-name">{{ b.name }}</div>
         <div class="badge-desc">{{ b.description }}</div>
+        {% if b.progress %}
+          <div class="progress badge-progress"><div class="progress-bar" style="width: {{ b.progress[0] * 100 // b.progress[1] }}%"></div></div>
+          <div class="badge-count-up">{{ '{:,}'.format(b.progress[0]) }} / {{ '{:,}'.format(b.progress[1]) }}</div>
+        {% endif %}
         <div class="badge-reward">{% if b.repeat %}Bonus points every time{% elif b.earned and not b.weekly %}✅ +{{ b.points }} pts{% else %}+{{ b.points }} pts{% if b.weekly %} each week{% endif %}{% endif %}</div>
       </div>
     {% endfor %}
@@ -243,6 +248,7 @@
               {{ transaction.description }}
               {% if transaction.points >= 0 %}
                 <span class="timeline-pts timeline-pts-earn">+{{ transaction.points }} pts</span>
+                {% if transaction.bonus %}<span class="muted small">({{ 'all' if transaction.bonus == transaction.points else transaction.bonus }} bonus)</span>{% endif %}
               {% else %}
                 <span class="timeline-pts timeline-pts-spend">{{ transaction.points }} pts</span>
               {% endif %}

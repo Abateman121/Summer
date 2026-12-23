@@ -51,7 +51,15 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
   reward. **Champion of the Week** and **Reader of the Week** are earned again
   every week when it resets. Earned badges are stored (kid_badges); rewards
   are approved entries of the hidden "Badge reward" chore and never count
-  toward any badge. Only activity since the "badges_since" setting counts.
+  toward any badge. Badges that take several steps show a progress bar. Only
+  activity since the "badges_since" setting counts. Champion of the Week goes
+  to whoever is first on the weekly leaderboard, so after deductions.
+- **Bonus points** — anything above a chore's own value (a riddle's extra, a
+  higher amount from a parent, badge rewards) can be spent but doesn't count
+  toward badges, streaks, the leaderboard or weekly totals. "Count the extra
+  too" makes a higher amount count. Chores marked "Parent award" (Parent Bonus
+  Points) always count in full, and deductions always count against the kid.
+  Points from before v0.22.0 all count.
 - **Riddles** — pick a secret chore and a multiplier (up to ×10, decimals
   like ×1.5 or ×1.25 are fine, the total is rounded to whole points) with the home
   page note. The first kid approved for that chore gets the extra points

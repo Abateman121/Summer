@@ -119,6 +119,9 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("quiz_questions", "quote", "TEXT NOT NULL DEFAULT ''"),
     # "Previous question" in a quiz (v0.21.0)
     ("quiz_attempts", "parked_json", "TEXT NOT NULL DEFAULT '{}'"),
+    # bonus points don't count toward badges or weekly totals (v0.22.0)
+    ("chores", "is_award", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("chore_completions", "base_points", "INTEGER"),
 ]
 
 _ADDED_INDEXES: list[str] = [
@@ -141,6 +144,8 @@ def _run_light_migrations() -> None:
             if column not in existing:
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
                 log.info("migration applied: %s.%s", table, column)
+                if (table, column) == ("chores", "is_award"):
+                    conn.execute(text("UPDATE chores SET is_award = 1 WHERE name = 'Parent Bonus Points'"))
         for stmt in _ADDED_INDEXES:
             conn.execute(text(stmt))
 

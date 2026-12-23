@@ -27,6 +27,7 @@
 
       <div class="print-totals">
         <span><strong>This week earned:</strong> +{{ weekly_earned.get(kid.id, 0) }}</span>
+        {% if weekly_bonus.get(kid.id) %}<span><strong>Bonus:</strong> +{{ weekly_bonus[kid.id] }}</span>{% endif %}
         <span><strong>Redeemed:</strong> -{{ weekly_spent.get(kid.id, 0) }}</span>
         <span><strong>Deducted:</strong> {{ weekly_deducted.get(kid.id, 0) }}</span>
       </div>
