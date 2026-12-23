@@ -26,7 +26,7 @@ from email.message import EmailMessage
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import achievements, models
+from app import achievements, models, timed
 from app.database import SessionLocal
 
 log = logging.getLogger("summer.notify")
@@ -324,7 +324,7 @@ def build_digest(db: Session) -> tuple[int, str]:
     lines = []
     if chores:
         lines.append(f"Chores waiting for approval ({len(chores)}):")
-        lines += [f"  - {c.kid.name}: {c.chore.name}" + (f' ("{c.note}")' if c.note else "") for c in chores]
+        lines += [f"  - {c.kid.name}: {timed.describe(db, c)}" + (f' ("{c.note}")' if c.note else "") for c in chores]
     if rewards:
         if lines:
             lines.append("")
@@ -445,8 +445,8 @@ def waiting_tick() -> None:
         released = required.release_waiting(db)
     finally:
         db.close()
-    for kid_name, chore_name in released:
-        alert_new_request(kid_name, chore_name, "chore")
+    for kid_name, _, what in released:
+        alert_new_request(kid_name, what, "chore")
 
 
 def recent_email_log(db: Session, category: str = "", limit: int = 100) -> list[models.EmailLog]:

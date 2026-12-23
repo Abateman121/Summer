@@ -699,6 +699,7 @@ code {
 .form-row input[type="text"],
 .form-row input[type="number"],
 .form-row input[type="password"],
+.form-row input[type="time"],
 .form-row select,
 .form-row input[type="color"] {
   font-size: 1rem;
@@ -1562,3 +1563,14 @@ h1 { color: var(--text); }
 .held-popup li { padding: 4px 0; }
 .held-popup .held-popup-warn { font-weight: 700; }
 .held-popup .btn { width: 100%; margin-top: 8px; }
+
+/* Chores with a minimum time (v0.19.0) */
+.timed-fields { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 12px; margin: 0; min-width: 0; }
+.timed-fields[hidden] { display: none; }
+.timed-fields legend { font-weight: 700; padding: 0 4px; }
+.timed-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.timed-row .form-row { flex: 1 1 130px; min-width: 0; }
+.timed-count { margin: 8px 0 0; font-weight: 700; }
+.pending-times { font-weight: 700; }
+.overlap-flag { font-weight: 700; color: var(--reward-dark); }
+:root[data-theme="dark"] .overlap-flag { color: var(--reward); }

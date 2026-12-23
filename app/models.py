@@ -84,6 +84,9 @@ class Chore(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     # Daily chores can be logged once per kid per local day.
     is_daily: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Timed chores: the kid enters a start and end time at least this far apart
+    # (see app/timed.py). None = no times needed.
+    min_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Internal chores the app logs itself (e.g. "Reading quiz" points); hidden
     # from the chore lists and protected from edit/delete, since deleting a
     # chore deletes its completions.
@@ -146,6 +149,9 @@ class ChoreCompletion(Base):
         String(16), default=STATUS_APPROVED, nullable=False, index=True
     )
     denial_reason: Mapped[str] = mapped_column(String(256), default="")
+    # When the kid says they did it (UTC); only for chores with min_minutes.
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     kid: Mapped[Kid] = relationship(back_populates="completions")
     chore: Mapped[Chore] = relationship(back_populates="completions")

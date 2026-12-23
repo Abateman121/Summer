@@ -42,6 +42,10 @@
       <label for="ch-desc">Description (optional)</label>
       <input type="text" name="description" id="ch-desc" maxlength="500" placeholder="Any extra context">
     </div>
+    <div class="form-row">
+      <label for="ch-min">Minimum minutes (optional)</label>
+      <input type="number" name="min_minutes" id="ch-min" min="1" max="600" placeholder="Blank = no times needed">
+    </div>
     <div class="form-row form-row-checkbox">
       <label><input type="checkbox" name="is_daily"> Daily chore (each kid can log it once a day)</label>
     </div>
@@ -61,6 +65,7 @@
               <span class="manage-name">{{ c.name }}</span>
               <span class="manage-balance">{{ c.points }} pts</span>
               {% if c.is_daily %}<span class="badge-tag badge-daily">daily</span>{% endif %}
+              {% if c.min_minutes %}<span class="badge-tag badge-daily">⏱️ {{ c.min_minutes }} min</span>{% endif %}
               {% if not c.is_active %}<span class="badge-tag badge-inactive">paused</span>{% endif %}
               <span class="manage-chevron">✏️</span>
             </summary>
@@ -85,6 +90,10 @@
               <div class="form-row">
                 <label>Description</label>
                 <input type="text" name="description" value="{{ c.description }}" maxlength="500">
+              </div>
+              <div class="form-row">
+                <label>Minimum minutes (kids enter a start and end time)</label>
+                <input type="number" name="min_minutes" value="{{ c.min_minutes or '' }}" min="1" max="600" placeholder="Blank = no times needed">
               </div>
               <div class="form-row form-row-checkbox">
                 <label>

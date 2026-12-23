@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from app import achievements
 from app.auth import ADMIN_SESSION_KEY, is_authenticated, require_kid_pin
 
-APP_VERSION = "0.18.1"
+APP_VERSION = "0.19.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -55,6 +55,16 @@ def humanize(dt: datetime) -> str:
     return _fmt_day(local)
 
 
+def timespan(completion) -> str:  # noqa: ANN001 - a ChoreCompletion
+    """'3:10 PM – 3:35 PM (25 min)' for a chore with times, else ''."""
+    if not completion.started_at or not completion.ended_at:
+        return ""
+    tz = achievements._local_tz()
+    start, end = (achievements._utc(t) for t in (completion.started_at, completion.ended_at))
+    minutes = int((end - start).total_seconds() // 60)
+    return f"{_fmt_time(start.astimezone(tz))} – {_fmt_time(end.astimezone(tz))} ({minutes} min)"
+
+
 def week_label(now: datetime | None = None) -> str:
     if now is None:
         now = datetime.now(achievements._local_tz())
@@ -63,6 +73,7 @@ def week_label(now: datetime | None = None) -> str:
 
 
 templates.env.filters["humantime"] = humanize
+templates.env.filters["timespan"] = timespan
 templates.env.globals["week_label"] = week_label
 templates.env.globals["app_version"] = APP_VERSION
 templates.env.globals["kid_pin_required"] = require_kid_pin()

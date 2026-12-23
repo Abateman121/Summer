@@ -22,7 +22,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, selectinload
 
-from app import achievements, models, notify, payday
+from app import achievements, models, notify, payday, timed
 from app.database import get_db
 from app.web import base_url, redirect, render, templates
 
@@ -101,11 +101,12 @@ def waiting_chores(db: Session, kid_id: int) -> list[models.ChoreCompletion]:
     ).scalars())
 
 
-def release_waiting(db: Session, kid_id: int | None = None) -> list[tuple[str, str]]:
+def release_waiting(db: Session, kid_id: int | None = None) -> list[tuple[str, str, str]]:
     """Send saved chores to the parent once the kid's must-dos are done.
 
     Saved chores from an earlier day are denied instead. Returns (kid name,
-    chore name) for each chore released, so the caller can alert the parent.
+    chore name, text for the parent's alert) for each chore released, so the
+    caller can alert the parent.
     Commits. Each row is claimed with a conditional update, so a kid's tick
     and the background check can't both release (and alert) the same chore.
     """
@@ -122,7 +123,7 @@ def release_waiting(db: Session, kid_id: int | None = None) -> list[tuple[str, s
             values = {"status": models.STATUS_PENDING}
         else:
             continue
-        names = (c.kid.name, c.chore.name)
+        names = (c.kid.name, c.chore.name, timed.describe(db, c))
         claimed = db.execute(update(C).where(C.id == c.id, C.status == models.STATUS_WAITING).values(**values))
         if claimed.rowcount and values["status"] == models.STATUS_PENDING:
             released.append(names)
@@ -177,10 +178,10 @@ def _after_ticks(db: Session, kid: models.Kid, background: BackgroundTasks, requ
     badges.sync_all(db)
     extra = f" Your held quiz points (+{paid}) were added." if paid else ""
     sent = release_waiting(db, kid.id)
-    for kid_name, chore_name in sent:
-        background.add_task(notify.alert_new_request, kid_name, chore_name, "chore", base_url(request))
+    for kid_name, _, what in sent:
+        background.add_task(notify.alert_new_request, kid_name, what, "chore", base_url(request))
     if sent:
-        extra += f" Sent for approval: {', '.join(name for _, name in sent)}."
+        extra += f" Sent for approval: {', '.join(name for _, name, _ in sent)}."
     return f"🎉 All must-dos done! You can earn points today.{extra}"
 
 

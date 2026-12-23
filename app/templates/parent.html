@@ -72,6 +72,8 @@
             <span class="pending-chore">{{ c.chore.name }} <span class="muted">({{ c.chore.points }} pts)</span></span>
             {% if riddle and c.chore_id == riddle.chore_id %}<span class="riddle-answer">🗝️ {% if c.id == riddle_first %}Riddle answer! {{ c.chore.points }} × {{ '%g'|format(riddle.multiplier) }} = {{ riddle_total(c.chore.points, riddle.multiplier) }} pts{% else %}Also solved the riddle, but sent it later{% endif %}</span>{% endif %}
             <span class="pending-when">{{ c.completed_at | humantime }}</span>
+            {% if c.started_at %}<span class="pending-times">⏱️ {{ c | timespan }}</span>{% endif %}
+            {% if c.id in overlaps %}<span class="overlap-flag">⚠️ Same time as {{ overlaps[c.id] }}</span>{% endif %}
             {% if c.note %}<span class="pending-note">"{{ c.note }}"</span>{% endif %}
           </div>
           <div class="pending-actions">

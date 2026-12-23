@@ -1004,3 +1004,108 @@ def test_log_file_rotates_by_size_and_day(tmp_path):
     assert (tmp_path / "t.log").read_text().strip() == "new day"
     h.close()
     assert logfile.log_dir("/app/data/choremeleon.db").as_posix() == "/app/data/logs"
+
+
+def test_timed_chore_needs_start_and_end(client, monkeypatch):
+    from datetime import datetime, timezone
+    from urllib.parse import parse_qs, urlsplit
+
+    from app import achievements, notify, timed
+
+    # Fixed clock: 4 PM (tests run in UTC)
+    today = achievements.local_today()
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(today.year, today.month, today.day, 16, 0, tzinfo=timezone.utc)
+
+    real_parse = timed.parse_clock
+    monkeypatch.setattr(timed, "datetime", Clock)
+    assert real_parse("15:10") is not None and real_parse("") is None and real_parse("25:99") is None
+    alerts = []
+    monkeypatch.setattr(notify, "alert_new_request", lambda *a: alerts.append(a[:3]))
+    for bad in ("0", "601", "abc", "2.5"):
+        r = client.post("/parent/chores/add", data={"name": "Bad", "points": 5, "min_minutes": bad}, follow_redirects=False)
+        assert "error=Minimum" in r.headers["location"]
+    client.post("/parent/chores/add", data={"name": "Timed read", "points": 5, "min_minutes": "20"})
+    client.post("/parent/chores/add", data={"name": "Timed bike", "points": 5})
+    with _db() as db:
+        kid, other = models.Kid(name="Tick"), models.Kid(name="Tock")
+        db.add_all([kid, other])
+        db.commit()
+        kid_id, other_id = kid.id, other.id
+        ids = {c.name: c.id for c in db.execute(select(models.Chore)).scalars()}
+    read, bike = ids["Timed read"], ids["Timed bike"]
+    client.post(f"/parent/chores/{bike}/edit", data={
+        "name": "Timed bike", "points": 5, "description": "x", "category_id": 0, "is_active": "on", "min_minutes": "30"})
+    page = client.get("/parent/chores").text
+    assert "⏱️ 20 min" in page and "⏱️ 30 min" in page
+    assert "At least 20 minutes" in client.get("/chores").text
+
+    def send(start, end, chore=read, kid=kid_id):
+        r = client.post(f"/kid/{kid}/request-chore", follow_redirects=False,
+                        data={"chore_id": chore, "start_time": start, "end_time": end, "note": "ch. 3"})
+        return {k: v[0] for k, v in parse_qs(urlsplit(r.headers["location"]).query).items()}
+
+    for start, end, why in [
+        ("", "", "start time and the end time"), ("", "15:00", "start time."), ("15:00", "", "end time."),
+        ("15:30", "15:00", "after the start"), ("15:00", "15:00", "after the start"),
+        ("15:50", "16:30", "happened yet"), ("15:00", "15:12", "only 12 minutes. This chore needs at least 20, so 8 more"),
+    ]:
+        back = send(start, end)
+        assert why in back["fix"] and back["chore_id"] == str(read) and back["note"] == "ch. 3"
+        assert back.get("start_time", "") == start and back.get("end_time", "") == end
+    with _db() as db:
+        assert not db.execute(select(models.ChoreCompletion).where(models.ChoreCompletion.kid_id == kid_id)).first()
+    r = client.get(f"/kid/{kid_id}", params=back)
+    assert "data-timed-popup data-show" in r.text and 'value="15:12"' in r.text and "8 more to go" in r.text
+    assert "data-timed-popup data-show" not in client.get(f"/kid/{kid_id}").text
+
+    # Exactly the minimum is fine; back to back isn't an overlap, nor is another kid
+    assert "msg" in send("15:00", "15:20")
+    assert "msg" in send("15:20", "15:50", bike)
+    assert "msg" in send("15:00", "15:30", bike, other_id)
+    assert alerts[0] == ("Tick", "Timed read, 3:00 PM – 3:20 PM (20 min)", "chore")
+    page = client.get("/parent").text
+    assert "3:00 PM – 3:20 PM (20 min)" in page and "Same time as" not in page
+    # Overlap: sent, but flagged for the parent on both
+    assert "msg" in send("15:10", "15:35")
+    assert "⚠️ Same time as Timed read 3:00 PM – 3:20 PM (20 min), Timed bike 3:20 PM – 3:50 PM (30 min)" in alerts[-1][1]
+    assert client.get("/parent").text.count("Same time as") == 3
+    assert client.get("/parent/history").text.count("Same time as") == 3
+    assert "3:10 PM – 3:35 PM (25 min)" in client.get(f"/kid/{kid_id}").text
+    with _db() as db:
+        last = db.execute(select(models.ChoreCompletion).order_by(models.ChoreCompletion.id.desc())).scalars().first()
+        assert last.started_at.hour == 15 and last.started_at.minute == 10
+        last_id = last.id
+    client.post(f"/parent/deny-completion/{last_id}", data={"reason": "no"})
+    assert "Same time as" not in client.get("/parent").text
+
+
+def test_timed_chore_keeps_times_while_waiting(client, monkeypatch):
+    from datetime import timedelta
+
+    from app import notify, timed
+
+    alerts = []
+    monkeypatch.setattr(notify, "alert_new_request", lambda *a: alerts.append(a[:3]))
+    monkeypatch.setattr(timed, "_CLOCK_GRACE", timedelta(days=2))
+    with _db() as db:
+        kid, chore = models.Kid(name="Waity"), models.Chore(name="Timed wait", points=5, min_minutes=10)
+        db.add_all([kid, chore])
+        db.flush()
+        must = models.RequiredChore(kid_id=kid.id, name="Dust", emoji="✨", days="0123456")
+        db.add(must)
+        db.commit()
+        kid_id, chore_id, must_id = kid.id, chore.id, must.id
+    r = client.post(f"/kid/{kid_id}/request-chore", follow_redirects=False,
+                    data={"chore_id": chore_id, "start_time": "09:00", "end_time": "09:15"})
+    assert "is+saved" in r.headers["location"] and not alerts
+    r = client.post(f"/kid/{kid_id}/must-do", data={"required_ids": [must_id]}, follow_redirects=False)
+    assert "approval%3A+Timed+wait." in r.headers["location"]
+    assert alerts == [("Waity", "Timed wait, 9:00 AM – 9:15 AM (15 min)", "chore")]
+    assert "9:00 AM – 9:15 AM (15 min)" in client.get("/parent").text
+    # The digest has the times too
+    with _db() as db:
+        assert "Timed wait, 9:00 AM – 9:15 AM (15 min)" in str(notify.build_digest(db))

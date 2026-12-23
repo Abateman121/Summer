@@ -27,7 +27,7 @@ from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Optional
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Request, status
 from fastapi.responses import (
@@ -46,7 +46,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.background import BackgroundTask
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import achievements, admin, ereader, logfile, models, notify, payday, reading, required, riddles
+from app import achievements, admin, ereader, logfile, models, notify, payday, reading, required, riddles, timed
 from app import badges as badge_awards
 from app.auth import (
     SESSION_EPOCH_SETTING,
@@ -685,6 +685,7 @@ def kid_detail(kid_id: int, request: Request, db: Session = Depends(get_db)) -> 
             "points_type": "earned" if (c.points_earned or 0) > 0 else "spent",
             "status": c.status,
             "note": c.note,
+            "times": templates.env.filters["timespan"](c),
             "type": "chore",
             "denial_reason": c.denial_reason,
             "chore": c.chore,
@@ -733,6 +734,8 @@ def kid_detail(kid_id: int, request: Request, db: Session = Depends(get_db)) -> 
         active_chores=_active_chores(db),
         done_today=_daily_done_today(db, kid.id),
         active_rewards=active_rewards,
+        # What the kid typed, when a timed chore was sent back (see kid_request_chore).
+        draft={k: request.query_params.get(k, "") for k in ("chore_id", "start_time", "end_time", "note", "fix")},
     )
 
 
@@ -994,6 +997,7 @@ def parent_dashboard(request: Request, db: Session = Depends(get_db)) -> HTMLRes
         active_rewards=_active_rewards(db),
         balances=_kid_balances(db),
         pending_completions=pending_completions,
+        overlaps=timed.overlaps(db, pending_completions),
         pending_redemptions=pending_redemptions,
         home_banner=notify.get_setting(db, riddles.NOTE_KEY),
         riddle=riddle,
@@ -1262,6 +1266,8 @@ def kid_request_chore(
     chore_id: Annotated[int, Form()],
     note: Annotated[str, Form()] = "",
     kid_pin: Annotated[str, Form()] = "",
+    start_time: Annotated[str, Form()] = "",
+    end_time: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
     """Kid-facing: log a pending chore completion for a parent to approve.
@@ -1271,16 +1277,23 @@ def kid_request_chore(
     `status='waiting'` while today's must-dos aren't done.
     A parent then approves from `/parent`, where they can also override
     the chore's default points to reward extra effort.
+
+    A chore with `min_minutes` needs a start and end time (app/timed.py). Bad
+    or too short times send the kid back with a popup and what they typed.
     """
     kid = db.get(models.Kid, kid_id)
     if not kid:
         return _redirect("/", error="Unknown kid.")
 
+    chore = db.get(models.Chore, chore_id)
+    draft = {"chore_id": chore_id, "start_time": start_time[:5], "end_time": end_time[:5], "note": note.strip()[:256]}
     pin_error = _kid_pin_error(kid, kid_pin)
     if pin_error:
-        return _redirect(f"/kid/{kid_id}", error=pin_error)
+        path = f"/kid/{kid_id}"
+        if chore and chore.min_minutes:
+            path += f"?{urlencode(draft)}"
+        return _redirect(path, error=pin_error)
 
-    chore = db.get(models.Chore, chore_id)
     if not chore or not chore.is_active:
         return _redirect(
             f"/kid/{kid_id}", error="That chore isn't available right now."
@@ -1292,19 +1305,26 @@ def kid_request_chore(
         return _redirect(
             f"/kid/{kid_id}?held=1", error=f"'{chore.name}' is already saved. Finish your must-dos to send it."
         )
-    db.add(
-        models.ChoreCompletion(
-            kid_id=kid.id,
-            chore_id=chore.id,
-            points_earned=0,  # real value is captured on approval
-            note=note.strip(),
-            status=models.STATUS_PENDING if ready else models.STATUS_WAITING,
-        )
+    start = end = None
+    if chore.min_minutes:
+        start, end = timed.parse_clock(start_time), timed.parse_clock(end_time)
+        fix = timed.problem(chore, start, end)
+        if fix:
+            return _redirect(f"/kid/{kid_id}?{urlencode({**draft, 'fix': fix})}")
+    completion = models.ChoreCompletion(
+        kid_id=kid.id,
+        chore_id=chore.id,
+        points_earned=0,  # real value is captured on approval
+        note=note.strip(),
+        status=models.STATUS_PENDING if ready else models.STATUS_WAITING,
+        started_at=start,
+        ended_at=end,
     )
+    db.add(completion)
     db.commit()
     if not ready:
         return _redirect(f"/kid/{kid_id}?held=1", msg=required.waiting_message(db, kid, chore.name))
-    _alert(background, request, kid, chore.name, "chore")
+    _alert(background, request, kid, timed.describe(db, completion), "chore")
     return _redirect(
         f"/kid/{kid_id}",
         msg=f"⏳ '{chore.name}' sent to a parent for approval!",
@@ -1746,7 +1766,7 @@ def parent_history(request: Request, week: str = "", db: Session = Depends(get_d
         .limit(_HISTORY_LIMIT)
     ).scalars().all()
     kids = {k.id: k for k in db.execute(select(models.Kid)).scalars().all()}
-    return _render(request, "history.html",
+    return _render(request, "history.html", overlaps=timed.overlaps(db, completions),
         completions=completions,
         redemptions=redemptions,
         deductions=deductions,
@@ -1885,6 +1905,8 @@ def parent_kids_delete(kid_id: int, db: Session = Depends(get_db)) -> RedirectRe
 
 # ----- Chores CRUD -----
 
+_MIN_MINUTES_ERROR = f"Minimum minutes must be a whole number from 1 to {timed.MAX_MINUTES}, or blank."
+
 
 @app.get("/parent/chores", response_class=HTMLResponse, dependencies=[Depends(_require_parent_or_redirect)])
 def parent_chores(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
@@ -1911,11 +1933,16 @@ def parent_chores_add(
     description: Annotated[str, Form()] = "",
     category_id: Annotated[int, Form()] = 0,
     is_daily: Annotated[Optional[str], Form()] = None,
+    min_minutes: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
     name = name.strip()
     if not name:
         return _redirect("/parent/chores", error="Chore name is required.")
+    try:
+        minutes = timed.parse_minutes(min_minutes)
+    except ValueError:
+        return _redirect("/parent/chores", error=_MIN_MINUTES_ERROR)
     db.add(
         models.Chore(
             name=name,
@@ -1924,6 +1951,7 @@ def parent_chores_add(
             category_id=category_id or None,
             is_active=True,
             is_daily=is_daily == "on",
+            min_minutes=minutes,
         )
     )
     db.commit()
@@ -1939,17 +1967,23 @@ def parent_chores_edit(
     category_id: Annotated[int, Form()],
     is_active: Annotated[Optional[str], Form()] = None,
     is_daily: Annotated[Optional[str], Form()] = None,
+    min_minutes: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
     chore = db.get(models.Chore, chore_id)
     if not chore or chore.is_system:
         return _redirect("/parent/chores", error="Chore not found.")
+    try:
+        minutes = timed.parse_minutes(min_minutes)
+    except ValueError:
+        return _redirect("/parent/chores", error=_MIN_MINUTES_ERROR)
     chore.name = name.strip() or chore.name
     chore.points = max(1, points)
     chore.description = description.strip()
     chore.category_id = category_id or None
     chore.is_active = is_active == "on"
     chore.is_daily = is_daily == "on"
+    chore.min_minutes = minutes
     db.commit()
     return _redirect("/parent/chores", msg=f"Updated '{chore.name}'.")
 
@@ -2327,7 +2361,7 @@ def api_chores(include_inactive: bool = False, db: Session = Depends(get_db)) ->
     return JSONResponse([
         {"id": c.id, "name": c.name, "points": c.points, "description": c.description,
          "category_id": c.category_id, "category": c.category.name if c.category else None,
-         "daily": c.is_daily, "active": c.is_active}
+         "daily": c.is_daily, "active": c.is_active, "min_minutes": c.min_minutes}
         for c in db.execute(q).scalars()
     ])
 
@@ -2356,7 +2390,9 @@ def _completion_json(c: models.ChoreCompletion) -> dict:
     return {"id": c.id, "kid_id": c.kid_id, "kid": c.kid.name if c.kid else None, "chore_id": c.chore_id,
             "chore": c.chore.name if c.chore else None, "points": c.points_earned or 0,
             "status": c.status, "note": c.note, "denial_reason": c.denial_reason,
-            "time": _iso_utc(c.completed_at)}
+            "time": _iso_utc(c.completed_at),
+            "started_at": _iso_utc(c.started_at) if c.started_at else None,
+            "ended_at": _iso_utc(c.ended_at) if c.ended_at else None}
 
 
 def _redemption_json(r: models.RewardRedemption) -> dict:
@@ -2486,8 +2522,9 @@ def parent_export_csv(db: Session = Depends(get_db)) -> Response:
             ],
         ),
         "chores.csv": _csv_bytes(
-            ["id", "name", "points", "category", "daily", "active", "description"],
-            [[c.id, c.name, c.points, c.category.name if c.category else "", c.is_daily, c.is_active, c.description]
+            ["id", "name", "points", "category", "daily", "active", "description", "min_minutes"],
+            [[c.id, c.name, c.points, c.category.name if c.category else "", c.is_daily, c.is_active, c.description,
+              c.min_minutes or ""]
              for c in chores],
         ),
         "rewards.csv": _csv_bytes(
@@ -2495,9 +2532,10 @@ def parent_export_csv(db: Session = Depends(get_db)) -> Response:
             [[r.id, r.name, r.cost, r.emoji, r.is_active, r.description] for r in rewards],
         ),
         "chore_completions.csv": _csv_bytes(
-            ["id", "time", "kid", "chore", "points", "status", "note", "denial_reason"],
+            ["id", "time", "kid", "chore", "points", "status", "note", "denial_reason", "started", "ended"],
             [[c.id, _iso(c.completed_at), kids.get(c.kid_id, ""), chore_names.get(c.chore_id, ""),
-              c.points_earned or 0, c.status, c.note, c.denial_reason]
+              c.points_earned or 0, c.status, c.note, c.denial_reason,
+              _iso(c.started_at) if c.started_at else "", _iso(c.ended_at) if c.ended_at else ""]
              for c in db.execute(select(models.ChoreCompletion).order_by(models.ChoreCompletion.completed_at)).scalars()],
         ),
         "reward_redemptions.csv": _csv_bytes(

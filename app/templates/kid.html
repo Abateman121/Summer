@@ -142,19 +142,33 @@
 <section class="card">
   <h2 class="section-title">📋 Submit Completed Chore</h2>
   {% if active_chores %}
-    <form method="post" action="/kid/{{ kid.id }}/request-chore" class="quick-form">
+    <form method="post" action="/kid/{{ kid.id }}/request-chore" class="quick-form" data-timed-form>
       <div class="form-row">
         <label for="rq-chore">Chore</label>
         <select name="chore_id" id="rq-chore" required>
           {% for c in active_chores %}
             {% set done = c.id in done_today %}
-            <option value="{{ c.id }}"{% if done %} disabled{% endif %}>{{ c.category.emoji if c.category else '⭐' }} {{ c.name }} — {{ c.points }} pts{% if c.is_daily %}{% if done %} ✅ done today{% else %} (daily){% endif %}{% endif %}</option>
+            <option value="{{ c.id }}"{% if c.min_minutes %} data-min-minutes="{{ c.min_minutes }}"{% endif %}{% if done %} disabled{% elif draft.chore_id == c.id|string %} selected{% endif %}>{{ c.category.emoji if c.category else '⭐' }} {{ c.name }} — {{ c.points }} pts{% if c.is_daily %}{% if done %} ✅ done today{% else %} (daily){% endif %}{% endif %}</option>
           {% endfor %}
         </select>
       </div>
+      <fieldset class="timed-fields" data-timed-fields>
+        <legend>⏱️ When did you do it today?</legend>
+        <div class="timed-row">
+          <div class="form-row">
+            <label for="rq-start">Start time</label>
+            <input type="time" name="start_time" id="rq-start" value="{{ draft.start_time }}">
+          </div>
+          <div class="form-row">
+            <label for="rq-end">End time</label>
+            <input type="time" name="end_time" id="rq-end" value="{{ draft.end_time }}">
+          </div>
+        </div>
+        <p class="timed-count" data-timed-count aria-live="polite"></p>
+      </fieldset>
       <div class="form-row">
         <label for="rq-note">Note (optional)</label>
-        <input type="text" name="note" id="rq-note" maxlength="256" placeholder="Did an extra-good job" autocomplete="off">
+        <input type="text" name="note" id="rq-note" maxlength="256" placeholder="Did an extra-good job" autocomplete="off" value="{{ draft.note }}">
       </div>
       {% if kid_pin_required %}
       <div class="form-row">
@@ -164,6 +178,12 @@
       {% endif %}
       <button type="submit" class="btn btn-primary">Send to parent for approval</button>
     </form>
+    <dialog class="held-popup" data-timed-popup{% if draft.fix %} data-show{% endif %} aria-labelledby="timed-title" aria-describedby="timed-text">
+      <div class="held-popup-emoji" aria-hidden="true">⏱️</div>
+      <h2 id="timed-title">Not sent yet!</h2>
+      <p id="timed-text" data-timed-text>{{ draft.fix }}</p>
+      <form method="dialog"><button type="submit" class="btn btn-primary btn-large">OK</button></form>
+    </dialog>
     <p class="muted small">A parent will review and award the points.</p>
   {% else %}
     <p class="muted">No active chores. Ask a parent to add some.</p>
@@ -230,7 +250,7 @@
             {% if transaction.status == 'denied' and transaction.denial_reason %}
               <div class="timeline-meta timeline-denial">"{{ transaction.denial_reason }}"</div>
             {% endif %}
-            <div class="timeline-meta">{{ transaction.date | humantime }}{% if transaction.note %} — {{ transaction.note }}{% endif %}</div>
+            <div class="timeline-meta">{{ transaction.date | humantime }}{% if transaction.times %} — ⏱️ {{ transaction.times }}{% endif %}{% if transaction.note %} — {{ transaction.note }}{% endif %}</div>
           </div>
         </li>
       {% endfor %}

@@ -21,6 +21,7 @@
               <div class="chore-info">
                 <div class="chore-name">{{ chore.name }}</div>
                 {% if chore.description %}<div class="chore-desc">{{ chore.description }}</div>{% endif %}
+                {% if chore.min_minutes %}<div class="chore-desc">⏱️ At least {{ chore.min_minutes }} minutes. Remember when you start and stop!</div>{% endif %}
               </div>
               <div class="chore-pts">{{ chore.points }} <span class="pts">pts</span></div>
             </li>
@@ -38,6 +39,7 @@
             <div class="chore-info">
               <div class="chore-name">{{ chore.name }}</div>
               {% if chore.description %}<div class="chore-desc">{{ chore.description }}</div>{% endif %}
+              {% if chore.min_minutes %}<div class="chore-desc">⏱️ At least {{ chore.min_minutes }} minutes. Remember when you start and stop!</div>{% endif %}
             </div>
             <div class="chore-pts">{{ chore.points }} <span class="pts">pts</span></div>
           </li>

@@ -118,6 +118,11 @@ With `"format": "pdf"` the pages are shown exactly as printed (picture books, sc
 - **Daily chores** — mark a chore Daily and each kid can log it once per
   day; the parent can still award it again with an explicit points
   override.
+- **Chores with a minimum time** — set "Minimum minutes" on a chore and kids
+  must enter when they started and stopped (today). Missing, impossible or
+  too short times aren't sent; a popup says what to fix. The parent sees the
+  times in approvals, history and alerts, with a flag when two chores of the
+  same kid overlap. Parent awards don't need times.
 - **Backup & export** — download a copy of the database (restorable as
   `choremeleon.db`, admin data stripped) or a ZIP of CSVs from `/parent`.
 - **Kids, chores, rewards, categories CRUD** under the parent area.

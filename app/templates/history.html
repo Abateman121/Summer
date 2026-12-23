@@ -60,7 +60,10 @@
           <tr class="{% if c.status == 'denied' %}history-row-denied{% elif c.status in ('pending', 'waiting') %}history-row-pending{% endif %}">
             <td class="when">{{ c.completed_at | humantime }}</td>
             <td>{{ kids[c.kid_id].avatar_emoji }} {{ kids[c.kid_id].name }}</td>
-            <td>{{ c.chore.name }}</td>
+            <td>{{ c.chore.name }}
+              {% if c.started_at %}<div class="muted small">⏱️ {{ c | timespan }}</div>{% endif %}
+              {% if c.id in overlaps %}<div class="overlap-flag small">⚠️ Same time as {{ overlaps[c.id] }}</div>{% endif %}
+            </td>
             <td>
               {% if c.status == 'approved' %}<span class="status-tag status-approved">approved</span>
               {% elif c.status == 'pending' %}<span class="status-tag status-pending">pending</span>

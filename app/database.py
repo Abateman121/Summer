@@ -111,6 +111,10 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("quiz_attempts", "clock_reports", "INTEGER NOT NULL DEFAULT 0"),
     ("quiz_answers", "book_seconds", "FLOAT NOT NULL DEFAULT 0"),
     ("quiz_answers", "away_seconds", "FLOAT NOT NULL DEFAULT 0"),
+    # chores with a minimum time (v0.19.0)
+    ("chores", "min_minutes", "INTEGER"),
+    ("chore_completions", "started_at", "DATETIME"),
+    ("chore_completions", "ended_at", "DATETIME"),
 ]
 
 _ADDED_INDEXES: list[str] = [
