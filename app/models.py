@@ -367,6 +367,8 @@ class QuizQuestion(Base):
     prompt: Mapped[str] = mapped_column(Text, nullable=False)
     options_json: Mapped[str] = mapped_column(Text, nullable=False)  # JSON list of strings
     answer: Mapped[str] = mapped_column(Text, nullable=False)
+    # The sentence from the book that proves the answer (see app/booksearch.py).
+    quote: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
     quiz: Mapped[Quiz] = relationship(back_populates="questions")
 

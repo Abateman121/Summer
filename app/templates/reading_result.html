@@ -37,11 +37,14 @@
   <ol class="quiz-review">
     {% for q, a in rows %}
       {% set right = a and a.is_correct %}
-      <li class="{{ 'right' if right else 'wrong' }}">
+      <li id="q{{ q.id }}" class="{{ 'right' if right else 'wrong' }}">
         <span class="quiz-mark">{{ '✅' if right else '❌' }}</span>
         <span class="quiz-review-q">{{ q.prompt }}
           {% if a %}<span class="muted small">You said: {{ a.chosen }} · {{ fmt_seconds(a.seconds) }}</span>{% endif %}
-          {% if not right %}<span class="quiz-right-answer">Right answer: {{ q.answer }}</span>{% endif %}
+          {% if not right %}<span class="quiz-right-answer">Right answer: {{ q.answer }}</span>
+            {% if q.quote %}<span class="quiz-quote">📖 The book says: “{{ q.quote }}”</span>{% endif %}
+            {% if q.id in seeable %}<a class="btn btn-small btn-ghost quiz-see" href="/reading/attempt/{{ attempt.id }}/see/{{ q.id }}">📖 See it in the book</a>{% endif %}
+          {% endif %}
           {% if q.id in flagged %}
             <span class="quiz-flagged">🚩 Reported. A parent will check it.</span>
           {% else %}

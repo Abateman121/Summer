@@ -34,7 +34,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import achievements, badges, models, notify, required
+from app import achievements, badges, booksearch, models, notify, required
 from app.auth import clear_failed_attempts, lockout_remaining, record_failed_attempt, verify_secret
 from app.database import _DATA_DIR, get_db, sqlite_path
 from app.web import base_url, redirect, render
@@ -438,6 +438,15 @@ def _next_question(attempt: models.QuizAttempt) -> models.QuizQuestion | None:
     return next((q for q in attempt.quiz.questions if q.id not in done), None)
 
 
+def _seeable(attempt: models.QuizAttempt, by_q: dict[int, models.QuizAnswer]) -> set[int]:
+    """Missed questions whose answer can be shown in the reader."""
+    calibre_id = attempt.quiz.book.calibre_id
+    return {
+        q.id for q in attempt.quiz.questions
+        if q.id in by_q and not by_q[q.id].is_correct and ereader.spot(calibre_id, q)
+    }
+
+
 @router.get("/reading/attempt/{attempt_id}", response_class=HTMLResponse)
 def reading_attempt(attempt_id: int, request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
     attempt = _own_attempt(attempt_id, request, db)
@@ -454,6 +463,7 @@ def reading_attempt(attempt_id: int, request: Request, db: Session = Depends(get
             book=attempt.quiz.book,
             rows=[(q, by_q.get(q.id)) for q in attempt.quiz.questions],
             flagged=flagged,
+            seeable=_seeable(attempt, by_q) if ereader.can_read(attempt.kid, attempt.quiz.book.calibre_id) else set(),
             flag_reasons=models.FLAG_REASONS,
             full_points=quiz_points(attempt.quiz.book, attempt.kid),
             must_dos=required.still_to_do(db, attempt.kid_id) if attempt.points_held else [],
@@ -660,6 +670,7 @@ def parent_reading_attempt(attempt_id: int, request: Request, missed: bool = Fal
         book=attempt.quiz.book,
         rows=[(q, by_q.get(q.id)) for q in attempt.quiz.questions],
         only_missed=missed,
+        seeable=_seeable(attempt, by_q),
         fmt_seconds=fmt_seconds,
     )
 
@@ -857,6 +868,36 @@ def import_folder(db: Session, folder: Path) -> dict[str, int]:
             result = "failed"
             print(f"{path.name}: {exc}")
         counts[result] = counts.get(result, 0) + 1
+    return counts
+
+
+def import_quotes(db: Session, data: dict) -> dict[str, int]:
+    """Fill in QuizQuestion.quote from {"<calibre id>": [{"prompt", "answer", "quote"}]}.
+
+    Matched by the question's text, or by its answer when that fits only one
+    entry (the question was reworded).
+    """
+    counts = {"filled": 0, "unchanged": 0, "without a quote": 0}
+    questions = db.execute(
+        select(models.QuizQuestion, models.Book.calibre_id)
+        .join(models.Quiz, models.QuizQuestion.quiz_id == models.Quiz.id)
+        .join(models.Book, models.Quiz.book_id == models.Book.id)
+        .where(models.Book.calibre_id.in_([int(i) for i in data]))
+    ).all()
+    for question, calibre_id in questions:
+        entries = data[str(calibre_id)]
+        found = {e["quote"].strip() for e in entries if booksearch.plain(e["prompt"]) == booksearch.plain(question.prompt)}
+        if not found:
+            found = {e["quote"].strip() for e in entries if booksearch.plain(e["answer"]) == booksearch.plain(question.answer)}
+            found = found if len(found) == 1 else set()
+        if question.quote and (not found or question.quote in found):
+            counts["unchanged"] += 1
+        elif found:
+            question.quote = sorted(found)[0]
+            counts["filled"] += 1
+        else:
+            counts["without a quote"] += 1
+    db.commit()
     return counts
 
 

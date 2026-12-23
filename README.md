@@ -298,6 +298,7 @@ Choremeleon/
 ├── app/
 │   ├── main.py            # FastAPI app + family/parent routes, exports
 │   ├── admin.py           # platform admin routes (setup, login, settings)
+│   ├── booksearch.py      # finds a quiz answer's sentence in the book
 │   ├── ereader.py         # e-reader: book list, book files, saved places
 │   ├── reading.py         # reading quizzes: bookshelf, quiz, parent report, import
 │   ├── notify.py          # settings store, SMTP email, Pushover, digest

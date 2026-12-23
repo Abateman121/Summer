@@ -105,7 +105,54 @@
 
   if (book) view.hooks.content.register(function (contents) {
     paint(contents);
+    if (spotAt === contents.sectionIndex) highlight(contents.document, setup.find.text);
   });
+
+  // ---- "See it in the book" ----------------------------------------------
+  // The server says which chapter has the sentence. Compare letters and digits
+  // only (like booksearch.plain) and mark the text it covers.
+  var spotAt = -1;
+  function plain(c) { return c.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, ""); }
+  function highlight(doc, wanted) {
+    var walk = doc.createTreeWalker(doc.body || doc.documentElement, NodeFilter.SHOW_TEXT), node;
+    var text = "", from = []; // from[i] = where letter i of text came from
+    while ((node = walk.nextNode())) {
+      if (/^(script|style)$/i.test(node.parentNode.nodeName)) continue;
+      for (var i = 0; i < node.data.length; i++) {
+        var p = plain(node.data[i]);
+        for (var k = 0; k < p.length; k++) from.push([node, i]);
+        text += p;
+      }
+    }
+    var at = text.indexOf(wanted);
+    if (at < 0) return;
+    var parts = [];
+    for (var j = at; j < at + wanted.length; j++) {
+      var last = parts[parts.length - 1];
+      if (last && last.node === from[j][0]) last.end = from[j][1] + 1;
+      else parts.push({ node: from[j][0], start: from[j][1], end: from[j][1] + 1 });
+    }
+    parts.forEach(function (part, n) {
+      var range = doc.createRange(), mark = doc.createElement("mark");
+      range.setStart(part.node, part.start);
+      range.setEnd(part.node, part.end);
+      if (!n) mark.id = "er-spot";
+      mark.style.setProperty("background-color", "#ffe066", "important");
+      mark.style.setProperty("color", "#2b2735", "important");
+      range.surroundContents(mark);
+    });
+  }
+  function showSpot() {
+    var found = null;
+    book.spine.each(function (s) { if (!found && setup.find.files.indexOf(fileOf(s)) >= 0) found = s; });
+    if (!found) return view.display();
+    spotAt = found.index;
+    var target = found.href + (fixed ? "" : "#er-spot");
+    return view.display(target).then(function () {
+      // The book's own fonts can move the text after the page is laid out.
+      return Promise.all(view.getContents().map(function (c) { return c.document.fonts && c.document.fonts.ready; }));
+    }).then(function () { return view.display(target); });
+  }
 
   // One <style> per chapter for paper color, picture size and text size.
   function paint(contents) {
@@ -159,11 +206,13 @@
   // Chapters are weighed by their size in the EPUB: exact enough for a
   // percentage, without loading the whole book.
   var weights = [], total = 0;
+  function fileOf(s) {
+    var name = s.url.slice(s.url.indexOf(setup.files) + setup.files.length);
+    try { return decodeURIComponent(name); } catch (e) { return name; }
+  }
   function weigh() {
     book.spine.each(function (s) {
-      var name = s.url.slice(s.url.indexOf(setup.files) + setup.files.length);
-      try { name = decodeURIComponent(name); } catch (e) { /* use it as it is */ }
-      var w = setup.sizes[name] || 1;
+      var w = setup.sizes[fileOf(s)] || 1;
       weights[s.index] = w;
       total += w;
     });
@@ -370,6 +419,7 @@
     look();
     weigh();
     ready = true;
+    if (setup.find) return showSpot();
     return setup.place
       ? view.display(setup.place).catch(function () { return view.display(); })
       : view.display();

@@ -192,3 +192,59 @@ def test_pdf_books_show_page_pictures(client, shelf, tmp_path):  # noqa: F811
     assert client.get("/reading/read/7003/page/0").status_code == 404
     _sign_in(client, b, "2222")
     assert client.get("/reading/read/7003/page/1").status_code == 403
+
+
+def test_missed_question_opens_the_book_at_the_sentence(client, shelf, tmp_path):  # noqa: F811
+    from app import booksearch
+
+    (a, b, _), books = shelf
+    with zipfile.ZipFile(tmp_path / "7001.epub", "w") as zf:
+        zf.writestr("OEBPS/nav.xhtml", "<html><head><title>The brave fox ran over the hill at dawn</title></head></html>")
+        zf.writestr("OEBPS/ch 2.xhtml", "<html><body><p><b>T</b>he brave fox&nbsp;ran \u201cover\u201d the <i>hill</i> at dawn.</p></body></html>")
+    quote = "The brave fox ran over the hill at dawn."
+    assert booksearch.locate(tmp_path / "7001.epub", quote) == {"files": ["OEBPS/ch 2.xhtml"], "text": "thebravefoxranoverthehillatdawn"}
+    # Only part of it is there: a long enough piece still finds the page.
+    assert booksearch.locate(tmp_path / "7001.epub", "Once, " + quote)["text"].startswith("thebravefox")
+    assert booksearch.locate(tmp_path / "7001.epub", "Nothing like this is in the book at all") is None
+    assert booksearch.locate(tmp_path / "none.epub", quote) is None
+
+    with _db() as db:
+        quiz = db.query(models.Quiz).filter_by(book_id=books[7001]).one()
+        qs = [(q.id, q.prompt, q.answer, q.options) for q in quiz.questions]
+        # Matched even though the capitals differ.
+        data = {"7001": [{"prompt": qs[0][1].upper(), "answer": "x", "quote": quote}]}
+        assert reading.import_quotes(db, data)["filled"] == 1
+        assert reading.import_quotes(db, data)["filled"] == 0
+
+    _sign_in(client, a, "1111")
+    url = client.post(f"/reading/book/{books[7001]}/start", follow_redirects=False).headers["location"]
+    see = f"{url}/see/{qs[0][0]}"
+    assert client.get(see, follow_redirects=False).headers["location"] == url  # not before the quiz is done
+    assert quote not in client.get(url).text
+    for qid, _, answer, options in qs:
+        client.get(url)  # shows the question
+        right = options.index(answer)
+        client.post(f"{url}/answer", data={"question_id": qid, "choice": 1 - right if qid == qs[0][0] else right})
+    page = client.get(url).text
+    assert quote in page and see in page and page.count("/see/") == 1
+    book = client.get(see)
+    assert "Back to the answers" in book.text and '"find": {"files": ["OEBPS/ch 2.xhtml"]' in book.text
+    assert '"save": null' in book.text and "script-src 'self';" in book.headers["content-security-policy"]
+
+    # Another kid can't use the link; a retake closes it again.
+    _sign_in(client, b, "2222")
+    assert client.get(see, follow_redirects=False).status_code == 303
+    parent = f"/parent{see}"
+    client.post("/logout")
+    assert client.get(parent, follow_redirects=False).status_code in (302, 303, 401)
+    assert client.get("/parent/reading/read/7001/file/OEBPS/ch%202.xhtml", follow_redirects=False).status_code in (302, 303, 401)
+    client.post("/login", data={"pin": "2468"})
+    page = client.get(f"/parent{url}").text
+    assert quote in page and parent in page
+    assert "/parent/reading/read/7001/file/" in client.get(parent).text
+    r = client.get("/parent/reading/read/7001/file/OEBPS/ch%202.xhtml")
+    assert r.status_code == 200 and r.headers["content-security-policy"].startswith("sandbox;")
+    assert client.get("/parent/reading/read/999/file/x.xhtml").status_code == 404
+    _sign_in(client, a, "1111")
+    client.post(f"/reading/book/{books[7001]}/start")
+    assert "error=" in client.get(see, follow_redirects=False).headers["location"]

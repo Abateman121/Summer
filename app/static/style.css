@@ -1406,6 +1406,9 @@ h1 { color: var(--text); }
 /* Reading quiz points, right answers and flags (v0.8.0) */
 .quiz-points { font-size: 1.4rem; font-weight: 800; color: var(--reward-dark); margin: 6px 0; }
 .quiz-right-answer { font-weight: 700; color: var(--success-dark); }
+.quiz-quote { font-style: italic; margin: 4px 0; }
+.quiz-see { align-self: flex-start; margin: 4px 0; }
+.quiz-review li, .review-q { scroll-margin-top: 80px; }
 :root[data-theme="dark"] .quiz-right-answer { color: var(--success); }
 .quiz-flagged { font-size: 0.85rem; color: var(--text-muted); }
 .quiz-flag summary { cursor: pointer; font-size: 0.85rem; color: var(--text-muted); }

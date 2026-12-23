@@ -42,6 +42,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list-admins", help="list admin accounts")
     imp = sub.add_parser("import-quizzes", help="import reading quizzes (<id>.json + <id>.jpg cover) from a folder")
     imp.add_argument("folder")
+    quo = sub.add_parser("import-quotes", help="add the book sentence behind each quiz answer, from a .json file")
+    quo.add_argument("file")
     args = parser.parse_args(argv)
 
     init_db()
@@ -59,6 +61,16 @@ def main(argv: list[str] | None = None) -> int:
             counts = import_folder(db, folder)
             print(", ".join(f"{n} {what}" for what, n in sorted(counts.items())) or "No .json files found.")
             return 1 if counts.get("failed") else 0
+
+        if args.command == "import-quotes":
+            import json
+            from pathlib import Path
+
+            from app.reading import import_quotes
+
+            counts = import_quotes(db, json.loads(Path(args.file).read_text(encoding="utf-8")))
+            print(", ".join(f"{n} {what}" for what, n in counts.items()))
+            return 0
 
         if args.command == "list-admins":
             for a in db.query(models.AdminUser).order_by(models.AdminUser.email):

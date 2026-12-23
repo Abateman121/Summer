@@ -25,7 +25,7 @@
 {% endif %}
 
 {% for q, a in rows if not only_missed or (a and not a.is_correct) %}
-<section class="card review-q">
+<section class="card review-q" id="q{{ q.id }}">
   <h2 class="review-prompt">{{ '✅' if a and a.is_correct else ('❌' if a else '⏳') }} {{ q.position }}. {{ q.prompt }}</h2>
   <ul class="review-options">
     {% for o in q.options %}
@@ -36,6 +36,10 @@
     {% endfor %}
     {% if a and a.chosen not in q.options %}<li class="review-wrong"><span>{{ a.chosen }}</span> <strong>{{ attempt.kid.name }}'s answer</strong></li>{% endif %}
   </ul>
+  {% if a and not a.is_correct %}
+    {% if q.quote %}<p class="quiz-quote">📖 The book says: “{{ q.quote }}”</p>{% endif %}
+    {% if q.id in seeable %}<p><a class="btn btn-small btn-ghost quiz-see" href="/parent/reading/attempt/{{ attempt.id }}/see/{{ q.id }}">📖 See it in the book</a></p>{% endif %}
+  {% endif %}
   <p class="muted small">{% if a %}⏱️ {{ fmt_seconds(a.seconds) }}{% if a.book_seconds %} · 📖 {{ fmt_seconds(a.book_seconds) }} of it in the book{% endif %}{% if a.away_seconds >= 5 %} · 💤 {{ fmt_seconds(a.away_seconds) }} away{% endif %}{% else %}Not answered{% endif %}</p>
 </section>
 {% endfor %}

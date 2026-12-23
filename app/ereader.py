@@ -15,6 +15,9 @@ chapter at a time, so files are served straight out of the EPUB (a zip).
 During a quiz, a kid with Kid.quiz_open_book can look in that book and come
 back to the question. For the others the server refuses the book while they
 have an unfinished quiz on it.
+
+After a quiz, kids and parents can open the book at the sentence that proves
+an answer (see app/booksearch.py). That view never moves a kid's saved page.
 """
 from __future__ import annotations
 
@@ -39,15 +42,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import models
+from app import booksearch, models
 from app.database import _DATA_DIR, get_db, sqlite_path
-from app.reading import _level_band, _quiz_pin_error, _set_reader, current_reader
+from app.reading import _level_band, _quiz_pin_error, _own_attempt, _set_reader, current_reader, parent_router
 from app.web import redirect, render
 
 router = APIRouter()
 log = logging.getLogger("summer.ereader")
 
-_CHAPTER_TYPES = (".xhtml", ".html", ".htm", ".xml")
 _TYPES = {
     ".xhtml": "application/xhtml+xml", ".html": "text/html", ".htm": "text/html",
     ".xml": "application/xml", ".opf": "application/oebps-package+xml", ".ncx": "application/x-dtbncx+xml",
@@ -242,8 +244,7 @@ def reading_read(calibre_id: int, request: Request, quiz: int | None = None, db:
         if is_pdf(book):
             pages = _pdf_pages(calibre_id)
         else:
-            with zipfile.ZipFile(library_dir() / f"{calibre_id}.epub") as zf:
-                sizes = {i.filename: i.file_size for i in zf.infolist() if i.filename.lower().endswith(_CHAPTER_TYPES)}
+            sizes = _chapter_sizes(calibre_id)
     except (OSError, zipfile.BadZipFile, pdfium.PdfiumError) as exc:
         log.warning("can't open book %s: %s", calibre_id, exc)
         return redirect("/reading/library", error="That book won't open. Tell a parent.")
@@ -253,9 +254,8 @@ def reading_read(calibre_id: int, request: Request, quiz: int | None = None, db:
         select(models.Book).join(models.Quiz)
         .where(models.Book.calibre_id == calibre_id, models.Quiz.is_active.is_(True))
     ).scalars().first()
-    response = render(
+    return _reader_page(
         request,
-        "ereader.html",
         reader=reader,
         book=book,
         setup={
@@ -268,13 +268,87 @@ def reading_read(calibre_id: int, request: Request, quiz: int | None = None, db:
             "back": f"/reading/attempt/{attempt.id}" if in_quiz else "/reading/library",
             "clock": f"/reading/attempt/{attempt.id}/clock?q={attempt.current_question_id}&book=1" if in_quiz else None,
         },
+        back_label="← Back to the quiz" if in_quiz else "← Books",
         in_quiz=in_quiz,
         quiz_book=quiz_book,
         pdf=is_pdf(book),
     )
+
+
+def _chapter_sizes(calibre_id: int) -> dict[str, int]:
+    with zipfile.ZipFile(library_dir() / f"{calibre_id}.epub") as zf:
+        return {i.filename: i.file_size for i in zf.infolist() if i.filename.lower().endswith(booksearch.CHAPTER_TYPES)}
+
+
+def _reader_page(request: Request, **context) -> Response:
+    response = render(request, "ereader.html", **context)
     response.headers["Content-Security-Policy"] = _PAGE_CSP
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+# ---- "See it in the book", from a finished quiz ----------------------------
+
+
+def spot(calibre_id: int | None, question: models.QuizQuestion) -> dict | None:
+    """Where the reader's copy has the sentence that proves the answer, if it does."""
+    book = library().get(calibre_id) if calibre_id is not None else None
+    if book is None or is_pdf(book) or not question.quote:
+        return None
+    return booksearch.locate(library_dir() / f"{calibre_id}.epub", question.quote)
+
+
+def _spot_page(request: Request, attempt: models.QuizAttempt, question_id: int, back: str, files: str,
+               reader: models.Kid | None) -> Response:
+    calibre_id = attempt.quiz.book.calibre_id
+    question = next((q for q in attempt.quiz.questions if q.id == question_id), None)
+    if question is None:
+        raise HTTPException(status_code=404, detail="Question not found")
+    find = spot(calibre_id, question)
+    if find is None:
+        return redirect(back, error="That part couldn't be found in the book.")
+    return _reader_page(
+        request,
+        reader=reader,
+        book=library()[calibre_id],
+        setup={"files": files, "save": None, "place": "", "find": find, "sizes": _chapter_sizes(calibre_id),
+               "pages": 0, "back": f"{back}#q{question.id}", "clock": None},
+        back_label="← Back to the answers",
+        in_quiz=True,
+        quiz_book=None,
+        pdf=False,
+    )
+
+
+@router.get("/reading/attempt/{attempt_id}/see/{question_id}", response_class=HTMLResponse)
+def reading_see(attempt_id: int, question_id: int, request: Request, db: Session = Depends(get_db)) -> Response:
+    attempt = _own_attempt(attempt_id, request, db)
+    back = f"/reading/attempt/{attempt.id}"
+    calibre_id = attempt.quiz.book.calibre_id
+    if attempt.finished_at is None:
+        return redirect(back)
+    if not can_read(attempt.kid, calibre_id):
+        return redirect(back, error="That book isn't on your list. Ask a parent to add it.")
+    if quiz_in_progress(db, attempt.kid_id, calibre_id):
+        return redirect(back, error="You're taking the quiz on this book again. Finish it first.")
+    _set_reader(request, attempt.kid_id)
+    return _spot_page(request, attempt, question_id, back, f"/reading/read/{calibre_id}/file/", attempt.kid)
+
+
+@parent_router.get("/parent/reading/attempt/{attempt_id}/see/{question_id}", response_class=HTMLResponse)
+def parent_reading_see(attempt_id: int, question_id: int, request: Request, db: Session = Depends(get_db)) -> Response:
+    attempt = db.get(models.QuizAttempt, attempt_id)
+    if attempt is None:
+        raise HTTPException(status_code=404, detail="Attempt not found")
+    return _spot_page(request, attempt, question_id, f"/parent/reading/attempt/{attempt.id}",
+                      f"/parent/reading/read/{attempt.quiz.book.calibre_id}/file/", None)
+
+
+@parent_router.get("/parent/reading/read/{calibre_id}/file/{name:path}")
+def parent_reading_file(calibre_id: int, name: str) -> Response:
+    if calibre_id not in library():
+        return Response(status_code=404)
+    return _book_file(calibre_id, name)
 
 
 @router.get("/reading/read/{calibre_id}/cover")
@@ -287,8 +361,12 @@ def reading_read_cover(calibre_id: int) -> Response:
 
 @router.get("/reading/read/{calibre_id}/file/{name:path}")
 def reading_read_file(calibre_id: int, name: str, request: Request, db: Session = Depends(get_db)) -> Response:
-    """One file from inside the EPUB. Only names in the zip's own list exist."""
     _allowed(calibre_id, request, db)
+    return _book_file(calibre_id, name)
+
+
+def _book_file(calibre_id: int, name: str) -> Response:
+    """One file from inside the EPUB. Only names in the zip's own list exist."""
     ext = posixpath.splitext(name)[1].lower()
     try:
         with zipfile.ZipFile(library_dir() / f"{calibre_id}.epub") as zf:
