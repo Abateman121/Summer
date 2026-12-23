@@ -1927,6 +1927,7 @@ def parent_kids_edit(
     quiz_multiplier: Annotated[str, Form()] = "1",
     quiz_limit: Annotated[str, Form()] = "",
     quiz_limit_period: Annotated[str, Form()] = "day",
+    quiz_week_cap: Annotated[str, Form()] = "",
     payday_amount: Annotated[str, Form()] = "",
     book_tag: Annotated[str, Form()] = "",
     quiz_open_book: Annotated[str, Form()] = "",
@@ -1944,12 +1945,15 @@ def parent_kids_edit(
     try:
         multiplier = float(quiz_multiplier) if quiz_multiplier.strip() else 1.0
         limit = int(quiz_limit) if quiz_limit.strip() else None
+        week_cap = int(quiz_week_cap) if quiz_week_cap.strip() else None
     except ValueError:
-        return _redirect("/parent/kids", error="The points multiplier must be a number like 1 or 0.5, and the quiz limit a whole number.")
+        return _redirect("/parent/kids", error="The points multiplier must be a number like 1 or 0.5, and the quiz limits whole numbers.")
     if not 0 <= multiplier <= 10:
         return _redirect("/parent/kids", error="The points multiplier must be between 0 and 10.")
     if limit is not None and limit < 1:
         return _redirect("/parent/kids", error="The quiz limit must be 1 or more (leave it blank for no limit).")
+    if week_cap is not None and week_cap < 0:
+        return _redirect("/parent/kids", error="The quiz points that count per week can't be negative (leave it blank for all).")
     pin = pin.strip()
     if pin and clear_pin != "yes" and not valid_kid_pin(pin):
         return _redirect("/parent/kids", error="A kid PIN must be 4-12 digits.")
@@ -1961,6 +1965,7 @@ def parent_kids_edit(
     kid.quiz_min_level = min_level
     kid.quiz_multiplier = multiplier
     kid.quiz_limit = limit
+    kid.quiz_week_cap = week_cap
     kid.quiz_limit_period = "week" if quiz_limit_period == "week" else "day"
     kid.payday_amount = payday_amount.strip()[:32] or None
     kid.book_tag = book_tag.strip()[:64] or None

@@ -41,6 +41,9 @@ class Kid(Base):
     # At most this many new quizzes per day or week ("day" / "week"); None = no limit.
     quiz_limit: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     quiz_limit_period: Mapped[str] = mapped_column(String(8), default="day", nullable=False)
+    # At most this many quiz points a week count toward badges and the weekly
+    # total; the rest is bonus, only for spending. None = all of them count.
+    quiz_week_cap: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     # Payday (v0.13.0): what the parent pays for a week of must-dos (e.g. "$5"); blank = no Payday.
     payday_amount: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # E-reader (v0.15.0): whose Calibre tag lists this kid's books (blank = their own name),

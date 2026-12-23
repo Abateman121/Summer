@@ -116,6 +116,11 @@
                   </div>
                 </div>
                 <div class="form-row">
+                  <label for="kp-cap-{{ k.id }}">Quiz points that count per week <span class="muted">(blank = all; anything over it is bonus: can be spent, but doesn't count toward badges or the week)</span></label>
+                  <input type="number" name="quiz_week_cap" id="kp-cap-{{ k.id }}" min="0" max="10000" step="1"
+                         value="{{ k.quiz_week_cap if k.quiz_week_cap is not none else '' }}" placeholder="All of them">
+                </div>
+                <div class="form-row">
                   <label for="kp-open-{{ k.id }}"><input type="checkbox" name="quiz_open_book" id="kp-open-{{ k.id }}" value="yes"{% if k.quiz_open_book %} checked{% endif %}> Can look in the book during its quiz <span class="muted">(off = the book is locked in the app until the quiz is finished)</span></label>
                 </div>
               </fieldset>

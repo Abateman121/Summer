@@ -1253,3 +1253,43 @@ def test_old_parent_bonus_chore_is_hidden_and_keeps_counting(client):
         assert achievements._kind(rows[0]) == "chore" and len(achievements.done_days(rows)) == 1
     assert achievements.OLD_PARENT_CHORE not in client.get("/parent/chores").text
     assert "old gift" in client.get("/parent/history").text
+
+
+def test_weekly_cap_on_quiz_points(client):
+    from datetime import timedelta
+
+    from app import achievements, reading
+
+    with _db() as db:
+        kid = models.Kid(name="CapKid")
+        db.add(kid)
+        db.flush()
+        attempts = []
+        for n in range(3):
+            book = models.Book(title=f"Cap book {n}", ar_points=3.0, ar_level=3.0)  # 30 points
+            quiz = models.Quiz(book=book)
+            attempt = models.QuizAttempt(kid=kid, quiz=quiz, correct=1, total=1)
+            db.add_all([book, quiz, attempt])
+            attempts.append(attempt)
+        db.flush()
+        full = reading.quiz_points(attempts[0].quiz.book, kid)
+        cap = full + 5
+        # Last week's quiz points don't use up this week's limit.
+        start, _ = achievements.week_bounds()
+        db.add(models.ChoreCompletion(kid_id=kid.id, chore_id=reading.quiz_chore(db).id, points_earned=500,
+                                      base_points=500, completed_at=start - timedelta(hours=1)))
+        db.commit()
+        form = {"name": "CapKid", "color": kid.color, "avatar_emoji": kid.avatar_emoji}
+        kid_id = kid.id
+        assert reading.quiz_cap_status(db, kid) is None
+        for bad in ("-1", "x"):
+            assert "error" in client.post(f"/parent/kids/{kid_id}/edit", data={**form, "quiz_week_cap": bad},
+                                          follow_redirects=False).headers["location"]
+        client.post(f"/parent/kids/{kid_id}/edit", data={**form, "quiz_week_cap": str(cap)})
+        db.expire_all()
+        assert kid.quiz_week_cap == cap
+        assert [reading.award_points(db, a) for a in attempts] == [full] * 3  # always paid in full
+        db.commit()
+        rows = [c for c in kid.completions if achievements._utc(c.completed_at) >= start]
+        assert sorted(achievements.counted_points(c) for c in rows) == [0, 5, full]
+        assert "bonus points: yours to spend" in reading.quiz_cap_status(db, kid)["message"]

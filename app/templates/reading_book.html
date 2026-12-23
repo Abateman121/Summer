@@ -35,6 +35,7 @@
         {{ reader.avatar_emoji }} {{ 'Finish' if unfinished else 'Start' }} the quiz, {{ reader.name }}!
       </button>
     </form>
+    {% if cap %}<p class="muted small">{{ cap.message }}</p>{% endif %}
     {% if limit and not unfinished %}<p class="muted small">{{ limit.message }}</p>{% endif %}
     {% endif %}
     {% if readable and (reader.quiz_open_book or not unfinished) %}

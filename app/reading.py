@@ -243,6 +243,28 @@ def quiz_chore(db: Session) -> models.Chore:
     return chore
 
 
+def quiz_cap_status(db: Session, kid: models.Kid) -> dict | None:
+    """How many of this week's quiz points count so far, for a kid with a weekly cap."""
+    if kid.quiz_week_cap is None:
+        return None
+    start, end = achievements.week_bounds()
+    C = models.ChoreCompletion
+    rows = db.execute(
+        select(C).where(
+            C.kid_id == kid.id, C.chore_id == quiz_chore(db).id, C.status == models.STATUS_APPROVED,
+            C.completed_at >= start, C.completed_at < end,
+        )
+    ).scalars()
+    used = sum(achievements.counted_points(c) for c in rows)
+    cap = kid.quiz_week_cap
+    left = max(0, cap - used)
+    message = (
+        f"{min(used, cap)} of {cap} quiz points count toward your badges and rank this week. "
+        + ("New ones are bonus points: yours to spend!" if not left else "After that they are bonus points to spend.")
+    )
+    return {"left": left, "message": message}
+
+
 def award_points(db: Session, attempt: models.QuizAttempt) -> int:
     """Pay this attempt's points, minus what the kid already got for this book.
 
@@ -259,8 +281,10 @@ def award_points(db: Session, attempt: models.QuizAttempt) -> int:
     if gain <= 0:
         return 0
     attempt.points_awarded += gain
+    cap = quiz_cap_status(db, attempt.kid)
+    counted = gain if cap is None else min(gain, cap["left"])
     db.add(models.ChoreCompletion(
-        kid_id=attempt.kid_id, chore_id=quiz_chore(db).id, points_earned=gain, base_points=gain,
+        kid_id=attempt.kid_id, chore_id=quiz_chore(db).id, points_earned=gain, base_points=counted,
         note=f"📖 {book.title}: {attempt.percent}%"[:256], status=models.STATUS_APPROVED,
     ))
     db.flush()  # the session doesn't autoflush; the next award must see this one
@@ -333,6 +357,7 @@ def reading_book(book_id: int, request: Request, db: Session = Depends(get_db)) 
         full_points=quiz_points(book, reader),
         kid_points={k.id: quiz_points(book, k) for k in kids},
         limit=quiz_limit_status(db, reader) if reader else None,
+        cap=quiz_cap_status(db, reader) if reader else None,
         pass_pct=PASS_PCT,
         quiz=quiz,
         question_count=len(quiz.questions),
@@ -512,6 +537,7 @@ def reading_attempt(attempt_id: int, request: Request, db: Session = Depends(get
             seeable=_seeable(attempt, by_q) if ereader.can_read(attempt.kid, attempt.quiz.book.calibre_id) else set(),
             flag_reasons=models.FLAG_REASONS,
             full_points=quiz_points(attempt.quiz.book, attempt.kid),
+            cap=quiz_cap_status(db, attempt.kid),
             must_dos=required.still_to_do(db, attempt.kid_id) if attempt.points_held else [],
             pass_pct=PASS_PCT,
             fmt_seconds=fmt_seconds,

@@ -60,7 +60,8 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
   too" makes a higher amount count. Points given with **Add points** on
   the parent page always count in full (but not as a chore done, so not for
   streaks or chore badges), and deductions always count against the kid.
-  Points from before v0.22.0 all count.
+  Points from before v0.22.0 all count. A kid can have a weekly limit on quiz
+  points that count (Kids page); points over it are bonus.
 - **Riddles** — pick a secret chore and a multiplier (up to ×10, decimals
   like ×1.5 or ×1.25 are fine, the total is rounded to whole points) with the home
   page note. The first kid approved for that chore gets the extra points

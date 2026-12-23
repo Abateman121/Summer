@@ -122,6 +122,8 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     # bonus points don't count toward badges or weekly totals (v0.22.0)
     ("chores", "is_award", "BOOLEAN NOT NULL DEFAULT 0"),
     ("chore_completions", "base_points", "INTEGER"),
+    # weekly limit on quiz points that count (v0.24.0)
+    ("kids", "quiz_week_cap", "INTEGER"),
 ]
 
 _ADDED_INDEXES: list[str] = [

@@ -15,6 +15,7 @@
     <p class="muted small"><a href="/kid/{{ attempt.kid.id }}">Go to your page to tick them off →</a></p>
   {% elif attempt.points_awarded %}
     <p class="quiz-points">⭐ +{{ attempt.points_awarded }} points!</p>
+    {% if cap %}<p class="muted small">{{ cap.message }}</p>{% endif %}
   {% elif not full_points %}
     <p class="muted small">{{ attempt.kid.name }} earns quiz points on books at level {{ "%g"|format(attempt.kid.quiz_min_level) }} and up.</p>
   {% elif attempt.passed %}
