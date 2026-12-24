@@ -14,7 +14,7 @@ includes behind the parent gate.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
@@ -131,6 +131,52 @@ def release_waiting(db: Session, kid_id: int | None = None) -> list[tuple[str, s
     return released
 
 
+def week_from_query(value: str) -> date:
+    """Monday of the week containing `value` (YYYY-MM-DD); this week if it's empty, invalid or past next week."""
+    this_week = achievements.start_of_week(today())
+    try:
+        week = achievements.start_of_week(date.fromisoformat(value))
+    except (ValueError, OverflowError):
+        return this_week
+    return min(week, this_week + timedelta(days=7))
+
+
+def week_calendar(db: Session, kids: list[models.Kid], week: date) -> list[dict]:
+    """Mon-Sun of the week starting `week`, for the parent calendar.
+
+    Each day: {date, name, is_today, kids: [{kid, items: [(must-do, state)], done}]} with
+    state done / missed (day is over) / left (today) / later. Uses today's schedule, and
+    like Payday a must-do counts from the day it was created; ticked ones always show.
+    """
+    now = today()
+    days = [week + timedelta(days=i) for i in range(7)]
+    chores = db.execute(
+        select(models.RequiredChore).order_by(models.RequiredChore.sort_order, models.RequiredChore.id)
+    ).scalars().all()
+    ticked = {(c, d) for c, d in db.execute(
+        select(models.RequiredCheck.required_chore_id, models.RequiredCheck.day)
+        .where(models.RequiredCheck.day.between(days[0], days[-1]))
+    )}
+    with_chores = {c.kid_id for c in chores if c.is_active or any((c.id, d) in ticked for d in days)}
+    out = []
+    for day in days:
+        rows = []
+        for kid in kids:
+            if kid.id not in with_chores:
+                continue
+            items = []
+            for c in chores:
+                if c.kid_id != kid.id:
+                    continue
+                if (c.id, day) in ticked:
+                    items.append((c, "done"))
+                elif c.is_active and c.applies_on(day.weekday()) and achievements.to_local_date(c.created_at) <= day:
+                    items.append((c, "missed" if day < now else "left" if day == now else "later"))
+            rows.append({"kid": kid, "items": items, "done": sum(1 for _, s in items if s == "done")})
+        out.append({"date": day, "name": WEEKDAYS[day.weekday()], "is_today": day == now, "kids": rows})
+    return out
+
+
 def status(db: Session, kid_ids: list[int]) -> dict[int, dict]:
     """kid_id -> {done, total, left: [must-dos still to do], items: [(must-do, ticked?)]} for today, only for
     kids with must-dos today. Used by the kid cards (home page and /embed/kids)."""
@@ -245,18 +291,23 @@ def _days_from_form(days: list[str]) -> str:
 
 
 @parent_router.get("/parent/must-dos", response_class=HTMLResponse)
-def parent_must_dos(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
+def parent_must_dos(request: Request, week: str = "", db: Session = Depends(get_db)) -> HTMLResponse:
     kids = db.execute(select(models.Kid).order_by(models.Kid.name)).scalars().all()
     chores = db.execute(
         select(models.RequiredChore).options(selectinload(models.RequiredChore.kid))
         .order_by(models.RequiredChore.kid_id, models.RequiredChore.sort_order, models.RequiredChore.id)
     ).scalars().all()
     today_status = {k.id: todays_list(db, k.id) for k in kids}
+    cal_week = week_from_query(week)
+    this_week = achievements.start_of_week(today())
     payday_now = {k.id: payday.kid_progress(db, k) for k in kids}
     return render(
         request, "parent_must_dos.html",
         kids=kids, chores=chores, today_status=today_status, weekdays=WEEKDAYS,
         today_name=WEEKDAYS[today().weekday()],
+        calendar=week_calendar(db, kids, cal_week), cal_week=cal_week, cal_is_current=cal_week == this_week,
+        cal_prev=cal_week - timedelta(days=7) if cal_week > date(2000, 1, 3) else None,
+        cal_next=cal_week + timedelta(days=7) if cal_week <= this_week else None,
         payday_now=payday_now, payday_history=payday.history(db), payday_allowed=payday.ALLOWED_MISSES,
     )
 

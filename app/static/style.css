@@ -1587,3 +1587,27 @@ h1 { color: var(--text); }
 .pending-times { font-weight: 700; }
 .overlap-flag { font-weight: 700; color: var(--reward-dark); }
 :root[data-theme="dark"] .overlap-flag { color: var(--reward); }
+
+/* Must-dos week calendar (v0.25.0): days are columns, kids are rows; one day per block on small screens */
+#week { scroll-margin-top: 80px; }
+.must-do-week { display: grid; gap: 6px; margin-bottom: 10px; }
+.mdw-mark { flex: 0 0 1.3em; text-align: center; }
+.mdw-day { margin: 10px 0 0; padding: 6px 8px; font-size: 0.95rem; border-radius: var(--radius-sm); background: var(--border); }
+.mdw-day span { font-weight: 400; font-size: 0.8rem; }
+.mdw-day.mdw-today { background: var(--brand-deep); color: #fff; }
+.mdw-cell { min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); }
+.mdw-cell.mdw-today { border-color: var(--brand); }
+.mdw-cell.mdw-all-done { border-color: var(--success); }
+.mdw-kid { font-weight: 700; font-size: 0.85rem; margin-bottom: 4px; }
+.mdw-kid span { float: right; font-weight: 400; color: var(--text-muted); }
+.mdw-cell ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.mdw-cell li { display: flex; gap: 5px; font-size: 0.85rem; line-height: 1.3; }
+.mdw-name { min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.mdw-done .mdw-name, .mdw-later .mdw-name { color: var(--text-muted); }
+@media (min-width: 900px) {
+  .must-do-week { grid-auto-flow: column; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: auto repeat(var(--rows), auto); }
+  .mdw-day { margin: 0; text-align: center; }
+  .mdw-day span { display: block; }
+  .mdw-cell { padding: 6px; }
+  .mdw-cell li { font-size: 0.78rem; }
+}

@@ -1,3 +1,3 @@
 """Choremeleon — chore tracker and reward app for kids."""
 
-__version__ = "0.24.0"
+__version__ = "0.25.0"

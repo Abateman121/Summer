@@ -41,6 +41,40 @@
   {% endfor %}
 </section>
 
+<section class="card" id="week">
+  <h2 class="section-title">🗓️ Week calendar</h2>
+  <div class="week-nav">
+    {% if cal_prev %}<a class="btn btn-small btn-ghost" href="/parent/must-dos?week={{ cal_prev.isoformat() }}#week">← Previous</a>{% endif %}
+    <strong>{{ calendar[0].date.strftime('%b %-d') }} – {{ calendar[6].date.strftime('%b %-d, %Y') }}</strong>
+    <span>
+      {% if not cal_is_current %}<a class="btn btn-small btn-ghost" href="/parent/must-dos#week">This week</a>{% endif %}
+      {% if cal_next %}<a class="btn btn-small btn-ghost" href="/parent/must-dos?week={{ cal_next.isoformat() }}#week">Next →</a>{% endif %}
+    </span>
+  </div>
+  {% if calendar[0].kids %}
+  <div class="must-do-week" style="--rows: {{ calendar[0].kids|length }}">
+    {% for d in calendar %}
+      <h3 class="mdw-day{{ ' mdw-today' if d.is_today }}">{{ d.name }} <span>{{ d.date.strftime('%b %-d') }}</span></h3>
+      {% for r in d.kids %}
+        <div class="mdw-cell{{ ' mdw-today' if d.is_today }}{{ ' mdw-all-done' if r['items'] and r.done == r['items']|length }}">
+          <div class="mdw-kid">{{ r.kid.avatar_emoji }} {{ r.kid.name }}{% if r['items'] %} <span>{{ r.done }}/{{ r['items']|length }}</span>{% endif %}</div>
+          {% if r['items'] %}
+          <ul>
+            {% for c, state in r['items'] %}
+              <li class="mdw-{{ state }}" title="{{ c.name }}"><span class="mdw-mark" role="img" aria-label="{{ {'done': 'done', 'missed': 'missed', 'left': 'still to do today', 'later': 'coming up'}[state] }}">{{ {'done': '✅', 'missed': '❌', 'left': '⬜', 'later': '○'}[state] }}</span> <span class="mdw-name">{{ c.emoji }} {{ c.name }}</span></li>
+            {% endfor %}
+          </ul>
+          {% else %}<span class="muted small">none</span>{% endif %}
+        </div>
+      {% endfor %}
+    {% endfor %}
+  </div>
+  <p class="muted small">✅ done · ❌ missed · ⬜ still to do today · ○ coming up. Past weeks use the schedule as it is now.</p>
+  {% else %}
+    <p class="muted">No must-dos yet.</p>
+  {% endif %}
+</section>
+
 <section class="card" id="payday">
   <h2 class="section-title">💵 Payday</h2>
   <p class="muted small">A weekly allowance you pay in real money (no points) when a kid finished their must-dos every day of the week, with {{ payday_allowed }} missed day allowed. Each week is settled at the Sunday-night reset and you get a Pushover alert. Set each kid's amount under <a href="/parent/kids">Kids</a> → edit → Payday.</p>

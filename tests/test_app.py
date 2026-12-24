@@ -1293,3 +1293,42 @@ def test_weekly_cap_on_quiz_points(client):
         rows = [c for c in kid.completions if achievements._utc(c.completed_at) >= start]
         assert sorted(achievements.counted_points(c) for c in rows) == [0, 5, full]
         assert "bonus points: yours to spend" in reading.quiz_cap_status(db, kid)["message"]
+
+
+def test_must_do_week_calendar(client):
+    from datetime import date, datetime, timedelta, timezone
+
+    from app import achievements, required
+
+    today = achievements.local_today()
+    monday = achievements.start_of_week()
+    last = monday - timedelta(days=7)
+    with _db() as db:
+        kid = models.Kid(name="Calendar Kid")
+        db.add(kid)
+        db.flush()
+        old = datetime.combine(last + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc) + timedelta(hours=20)
+        daily = models.RequiredChore(kid_id=kid.id, name="Feed the lizard", emoji="🦎", days="0123456", created_at=old)
+        paused = models.RequiredChore(kid_id=kid.id, name="Old one", emoji="🧹", days="2", created_at=old, is_active=False)
+        db.add_all([daily, paused])
+        db.flush()
+        db.add(models.RequiredCheck(required_chore_id=daily.id, day=last + timedelta(days=3)))
+        db.add(models.RequiredCheck(required_chore_id=paused.id, day=last + timedelta(days=2)))
+        db.commit()
+        cal = required.week_calendar(db, [kid], last)
+        states = [[(c.name, s) for c, s in d["kids"][0]["items"]] for d in cal]
+        assert [d["name"] for d in cal] == required.WEEKDAYS
+        assert states[0] == []  # not created yet
+        assert states[1] == [("Feed the lizard", "missed")]
+        assert states[2] == [("Feed the lizard", "missed"), ("Old one", "done")]  # paused, but was ticked
+        assert states[3] == [("Feed the lizard", "done")]
+        now = required.week_calendar(db, [kid], monday)
+        assert now[today.weekday()]["is_today"] and now[today.weekday()]["kids"][0]["items"][0][1] == "left"
+        assert all(d["kids"][0]["items"][0][1] == "later" for d in now[today.weekday() + 1:])
+    assert required.week_from_query((last + timedelta(days=4)).isoformat()) == last
+    assert required.week_from_query("nope") == required.week_from_query("") == monday
+    assert required.week_from_query("9999-12-31") == monday + timedelta(days=7)
+    assert required.week_from_query("0001-01-01") == date(1, 1, 1)
+    for q in ("", f"?week={last}", "?week=nope", "?week=0001-01-01", "?week=9999-12-31"):
+        page = client.get(f"/parent/must-dos{q}")
+        assert page.status_code == 200 and "Week calendar" in page.text and page.text.count('class="mdw-day') == 7

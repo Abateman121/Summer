@@ -24,6 +24,8 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
 ### Must-do chores
 - **Parent → Must-dos:** everyday chores per kid and weekday (no points).
   Kids tick them on their page; parents can tick or untick for them.
+- **Week calendar** on the same page: Monday to Sunday, per kid, with what is done, missed, left today or
+  coming up. Previous and Next show other weeks.
 - Until all of today's must-dos are ticked, **chores a kid sends are saved** and
   **reading quiz points are held**. When the last one is ticked that day, the
   saved chores go to the parent for approval and the quiz points are paid.
