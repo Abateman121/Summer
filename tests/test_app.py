@@ -371,7 +371,9 @@ def _quiz_points(kid_id):
 
 
 def test_reading_points_flags_and_corrections(client, monkeypatch):
-    from app import notify
+    from sqlalchemy import delete
+
+    from app import badges, notify
 
     sent = []
     monkeypatch.setattr(notify, "alert_quiz_flag", lambda *a: sent.append(a))
@@ -440,6 +442,14 @@ def test_reading_points_flags_and_corrections(client, monkeypatch):
     assert _quiz_points(sam_id) == 8  # 6 + 2 extra
     assert _quiz_points(kid_id) == 10  # never taken back
 
+    # Sam found a real mistake: Eagle Eye, once. Pat never flagged anything.
+    def eagle_eyes():
+        with _db() as db:
+            badges.sync_all(db)
+            return list(db.execute(select(models.KidBadge.kid_id).where(models.KidBadge.badge_key == "eagle_eye")).scalars())
+
+    assert eagle_eyes() == [sam_id] == eagle_eyes()
+
     # Approving a flag just closes it
     a3, _ = _take(other, book_id, [0] * 5)
     other.post(f"/reading/attempt/{a3}/flag", data={"question_id": qids[0], "reason": "not_in_book"})
@@ -448,6 +458,13 @@ def test_reading_points_flags_and_corrections(client, monkeypatch):
     client.post(f"/parent/reading/flag/{flag2.id}/approve")
     with _db() as db:
         assert db.get(models.QuizFlag, flag2.id).status == models.FLAG_APPROVED
+
+    # ...and a flag on a question that was fine earns nothing
+    with _db() as db:
+        db.execute(delete(models.KidBadge).where(models.KidBadge.badge_key == "eagle_eye"))
+        db.delete(db.get(models.QuizFlag, flag_id))
+        db.commit()
+    assert eagle_eyes() == []
 
 
 def test_reading_points_levels(client):

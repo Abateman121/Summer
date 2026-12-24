@@ -50,8 +50,9 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
 
 ### Engagement
 - **Leaderboard** with medals (gold / silver / bronze) on the home page.
-- **40 badges**, each paying a small reward (harder = more): lifetime
-  points, chores done, streaks, busy days and weeks, reading quizzes, first
+- **41 badges**, each paying a small reward (harder = more): lifetime
+  points, chores done, streaks, busy days and weeks, reading quizzes, finding a
+  real mistake in a quiz (a flag that made a parent correct the question), first
   reward. **Champion of the Week** and **Reader of the Week** are earned again
   every week when it resets. Earned badges are stored (kid_badges); rewards
   are approved entries of the hidden "Badge reward" chore and never count

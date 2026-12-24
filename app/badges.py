@@ -108,13 +108,25 @@ def _history(db: Session, kid_id: int):
     return completions, redemptions, quizzes
 
 
+def _catches(db: Session, kid_id: int) -> list[datetime]:
+    """When a parent corrected each quiz question this kid flagged."""
+    return list(db.execute(
+        select(models.QuizFlag.resolved_at).where(
+            models.QuizFlag.kid_id == kid_id, models.QuizFlag.status == models.FLAG_CORRECTED,
+            models.QuizFlag.resolved_at.is_not(None),
+        )
+    ).scalars())
+
+
 def sync_kid(db: Session, kid: models.Kid, since: datetime) -> list[models.KidBadge]:
     """Store (and pay) every one-time badge the kid has reached but not yet got."""
     have = set(db.execute(
         select(models.KidBadge.badge_key).where(models.KidBadge.kid_id == kid.id, models.KidBadge.period == "")
     ).scalars())
     completions, redemptions, quizzes = _history(db, kid.id)
-    times = achievements.badge_earn_times(completions, redemptions, quizzes, since, deductions=_badge_deductions(db, kid.id))
+    times = achievements.badge_earn_times(
+        completions, redemptions, quizzes, since, deductions=_badge_deductions(db, kid.id), catches=_catches(db, kid.id),
+    )
     return [
         _award(db, kid.id, key, "", when)
         for key, when in sorted(times.items(), key=lambda kv: kv[1])

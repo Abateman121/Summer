@@ -218,6 +218,8 @@ BADGES: list[dict] = [
     {"key": "hat_trick", "name": "Hat Trick", "emoji": "🎩", "points": 10, "description": "Get 100% on the first try on 3 books."},
     {"key": "mastermind", "name": "Mastermind", "emoji": "🐲", "points": 25, "description": "Get 100% on the first try on 10 books."},
     {"key": "on_a_roll", "name": "On a Roll", "emoji": "🎳", "points": 10, "description": "Pass 5 books in a row on the first try."},
+    {"key": "eagle_eye", "name": "Eagle Eye", "emoji": "🔎", "points": 5,
+     "description": "Find a real mistake in a reading quiz: flag a question and a parent fixes it."},
     # Other
     {"key": "big_spender", "name": "Big Spender", "emoji": "🎁", "points": 2, "description": "Redeem your first reward."},
     # Earned again for every riddle; the reward is the multiplied chore (app/riddles.py)
@@ -278,6 +280,7 @@ def badge_earn_times(
     since: datetime,
     progress: dict[str, tuple[int, int]] | None = None,
     deductions: Iterable[models.Deduction] = (),
+    catches: Iterable[datetime] = (),
 ) -> dict[str, datetime]:
     """When each one-time badge was first reached: {key: datetime}.
 
@@ -286,6 +289,7 @@ def badge_earn_times(
     chores (approved, more than 0 points); bonus points count for nothing.
     `deductions` lower the running and weekly points (a badge already reached
     stays earned).
+    `catches` are the times a parent corrected a quiz question the kid flagged.
 
     `progress`, when given, is filled with {key: (have, need)} as of now for
     the badges that take more than one step.
@@ -390,6 +394,10 @@ def badge_earn_times(
     )
     if first_reward is not None:
         hit("big_spender", first_reward)
+
+    first_catch = min((_utc(t) for t in catches if _utc(t) >= since), default=None)
+    if first_catch is not None:
+        hit("eagle_eye", first_catch)
 
     if progress is not None:
         today = local_today()
