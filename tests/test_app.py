@@ -1450,3 +1450,27 @@ def test_must_do_one_day_changes(client):
     with _db() as db:
         for table in (models.RequiredCheck, models.RequiredDayChange):
             assert not db.execute(select(table).where(table.required_chore_id == vac_id)).first()
+
+
+def test_blank_description_saves(client):
+    """A blank box arrives as a missing field; the description is optional, so that must save."""
+    with _db() as db:
+        chore = models.Chore(name="Blank chore", points=3, description="old")
+        reward = models.Reward(name="Blank reward", cost=3, description="old", emoji="🎁")
+        db.add_all([chore, reward])
+        db.commit()
+        chore_id, reward_id = chore.id, reward.id
+    r = client.post(f"/parent/chores/{chore_id}/edit", follow_redirects=False, data={
+        "name": "Blank chore", "points": 7, "description": "", "category_id": 0, "min_minutes": "", "is_active": "on"})
+    assert r.status_code == 303 and "Updated" in r.headers["location"]
+    r = client.post(f"/parent/rewards/{reward_id}/edit", follow_redirects=False, data={
+        "name": "Blank reward", "cost": 8, "description": "", "emoji": "🎁", "is_active": "on"})
+    assert r.status_code == 303 and "Updated" in r.headers["location"]
+    r = client.post("/parent/adjust-completion/999999", data={"new_points": ""}, follow_redirects=False)
+    assert r.status_code == 303 and "error=" in r.headers["location"]
+    with _db() as db:
+        chore, reward = db.get(models.Chore, chore_id), db.get(models.Reward, reward_id)
+        assert (chore.points, chore.description, reward.cost, reward.description) == (7, "", 8, "")
+        db.delete(chore)
+        db.delete(reward)
+        db.commit()

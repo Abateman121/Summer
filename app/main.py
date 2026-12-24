@@ -1770,7 +1770,7 @@ def parent_deductions_delete(deduction_id: int, db: Session = Depends(get_db)) -
 )
 def parent_adjust_completion(
     completion_id: int,
-    new_points: Annotated[str, Form()],
+    new_points: Annotated[str, Form()] = "",
     count_extra: Annotated[Optional[str], Form()] = None,
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
@@ -2066,8 +2066,8 @@ def parent_chores_edit(
     chore_id: int,
     name: Annotated[str, Form()],
     points: Annotated[int, Form()],
-    description: Annotated[str, Form()],
     category_id: Annotated[int, Form()],
+    description: Annotated[str, Form()] = "",
     is_active: Annotated[Optional[str], Form()] = None,
     is_daily: Annotated[Optional[str], Form()] = None,
     min_minutes: Annotated[str, Form()] = "",
@@ -2158,8 +2158,8 @@ def parent_rewards_edit(
     reward_id: int,
     name: Annotated[str, Form()],
     cost: Annotated[int, Form()],
-    description: Annotated[str, Form()],
     emoji: Annotated[str, Form()],
+    description: Annotated[str, Form()] = "",
     is_active: Annotated[Optional[str], Form()] = None,
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
