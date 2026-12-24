@@ -42,13 +42,21 @@ def since(db: Session) -> date:
     return start
 
 
+def day_changes(db: Session, first: date, last: date) -> dict[tuple[int, date], str]:
+    """One-day must-do changes: (must-do id, day) -> "add" / "skip"."""
+    D = models.RequiredDayChange
+    return {(c, d): a for c, d, a in db.execute(
+        select(D.required_chore_id, D.day, D.action).where(D.day.between(first, last)))}
+
+
 def _day_missed(db: Session, chores: list[models.RequiredChore], day: date) -> bool | None:
     """True if the day had must-dos that weren't all ticked, None if it had none.
 
     A must-do counts from the day it was created, or on any day it was ticked
-    (a parent can back-fill days from before it existed).
+    (a parent can back-fill days from before it existed). One-day changes count.
     """
-    todays = [c for c in chores if c.applies_on(day.weekday())]
+    changes = day_changes(db, day, day)
+    todays = [c for c in chores if c.due_on(day, changes.get((c.id, day)))]
     if not todays:
         return None
     ticked = set(db.execute(select(models.RequiredCheck.required_chore_id).where(
@@ -69,9 +77,7 @@ def week_status(db: Session, kid_id: int, week: date, start: date | None = None)
     """
     start = start or since(db)
     today = achievements.local_today()
-    chores = db.execute(select(models.RequiredChore).where(
-        models.RequiredChore.kid_id == kid_id, models.RequiredChore.is_active.is_(True)
-    )).scalars().all()
+    chores = db.execute(select(models.RequiredChore).where(models.RequiredChore.kid_id == kid_id)).scalars().all()
     days = missed = 0
     for i in range(7):
         day = week + timedelta(days=i)

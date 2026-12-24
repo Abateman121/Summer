@@ -26,6 +26,8 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
   Kids tick them on their page; parents can tick or untick for them.
 - **Week calendar** on the same page: Monday to Sunday, per kid, with what is done, missed, left today or
   coming up. Previous and Next show other weeks.
+- **One-day changes:** in the calendar, tap a chore (today up to the end of next week) to skip or swap it for
+  that day only, or use + Add. The weekly schedule stays the same, and Payday follows the changed list.
 - Until all of today's must-dos are ticked, **chores a kid sends are saved** and
   **reading quiz points are held**. When the last one is ticked that day, the
   saved chores go to the parent for approval and the quiz points are paid.

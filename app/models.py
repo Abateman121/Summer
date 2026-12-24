@@ -579,6 +579,32 @@ class RequiredChore(Base):
     def applies_on(self, weekday: int) -> bool:
         return str(weekday) in (self.days or "")
 
+    def due_on(self, day: date, change: str | None = None) -> bool:
+        """Is it on the kid's list that day? `change` is the day's RequiredDayChange action, if any."""
+        if change is not None:
+            return change == DAY_ADD
+        return self.is_active and self.applies_on(day.weekday())
+
+
+DAY_ADD = "add"
+DAY_SKIP = "skip"
+
+
+class RequiredDayChange(Base):
+    """A one-day change to the must-do schedule (v0.26.0): "add" puts a must-do on
+    that day's list, "skip" takes it off. The weekly schedule isn't touched. A typed
+    one-day must-do is a RequiredChore without weekdays plus an "add"."""
+
+    __tablename__ = "required_day_changes"
+    __table_args__ = (UniqueConstraint("required_chore_id", "day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    required_chore_id: Mapped[int] = mapped_column(
+        ForeignKey("required_chores.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    day: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(8), nullable=False)
+
 
 class RequiredCheck(Base):
     """A must-do chore ticked off for one (local) day."""

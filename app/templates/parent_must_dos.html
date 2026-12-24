@@ -51,6 +51,37 @@
       {% if cal_next %}<a class="btn btn-small btn-ghost" href="/parent/must-dos?week={{ cal_next.isoformat() }}#week">Next →</a>{% endif %}
     </span>
   </div>
+  {% if panel %}
+  {% set p = panel %}
+  {% macro day_fields(action) %}<input type="hidden" name="action" value="{{ action }}"><input type="hidden" name="day" value="{{ p.day.isoformat() }}"><input type="hidden" name="kid_id" value="{{ p.kid.id }}"><input type="hidden" name="chore_id" value="{{ p.chore.id if p.chore else 0 }}">{% endmacro %}
+  <div class="day-change" id="change">
+    <h3>{{ p.day.strftime('%A, %b %-d') }} · {{ p.kid.avatar_emoji }} {{ p.kid.name }}</h3>
+    {% if p.chore and not p.on %}
+      <p>{{ p.chore.emoji }} {{ p.chore.name }} is off the list this day.</p>
+      <form method="post" action="/parent/must-dos/day">{{ day_fields('back') }}<button type="submit" class="btn btn-primary">Put it back</button></form>
+    {% else %}
+      {% if p.chore %}
+      <p>{{ p.chore.emoji }} <strong>{{ p.chore.name }}</strong></p>
+      <form method="post" action="/parent/must-dos/day">{{ day_fields('skip') }}<button type="submit" class="btn btn-primary">Skip just this day</button></form>
+      <p class="muted small">or swap it for something else:</p>
+      {% else %}
+      <p>Add a must-do for just this day:</p>
+      {% endif %}
+      <form method="post" action="/parent/must-dos/day" class="stack-form">
+        {{ day_fields('swap' if p.chore else 'add') }}
+        {% if p.others %}
+        <div class="form-row"><label for="dc-other">Pick one</label>
+          <select name="other_id" id="dc-other"><option value="0">Choose…</option>{% for c in p.others %}<option value="{{ c.id }}">{{ c.emoji }} {{ c.name }}</option>{% endfor %}</select></div>
+        {% endif %}
+        <div class="form-row"><label for="dc-new">{{ 'Or type a new one' if p.others else 'Chore' }}</label>
+          <div class="day-change-new"><select name="new_emoji" aria-label="Emoji">{% for e in must_do_emojis %}<option{% if e == '✅' %} selected{% endif %}>{{ e }}</option>{% endfor %}</select>
+          <input type="text" name="new_name" id="dc-new" maxlength="128" placeholder="e.g. Clean the garage"></div></div>
+        <div class="row-actions"><button type="submit" class="btn btn-primary">{{ 'Swap' if p.chore else 'Add' }} just this day</button></div>
+      </form>
+    {% endif %}
+    <a class="btn btn-small btn-ghost" href="/parent/must-dos?week={{ p.day.isoformat() }}#week">Cancel</a>
+  </div>
+  {% endif %}
   {% if calendar[0].kids %}
   <div class="must-do-week" style="--rows: {{ calendar[0].kids|length }}">
     {% for d in calendar %}
@@ -61,15 +92,26 @@
           {% if r['items'] %}
           <ul>
             {% for c, state in r['items'] %}
-              <li class="mdw-{{ state }}" title="{{ c.name }}"><span class="mdw-mark" role="img" aria-label="{{ {'done': 'done', 'missed': 'missed', 'left': 'still to do today', 'later': 'coming up'}[state] }}">{{ {'done': '✅', 'missed': '❌', 'left': '⬜', 'later': '○'}[state] }}</span> <span class="mdw-name">{{ c.emoji }} {{ c.name }}</span></li>
+              <li class="mdw-{{ state }}" title="{{ c.name }}"><span class="mdw-mark" role="img" aria-label="{{ {'done': 'done', 'missed': 'missed', 'left': 'still to do today', 'later': 'coming up'}[state] }}">{{ {'done': '✅', 'missed': '❌', 'left': '⬜', 'later': '○'}[state] }}</span>
+                {% if d.can_change and state != 'done' %}<a class="mdw-name" href="/parent/must-dos?day={{ d.date.isoformat() }}&amp;kid={{ r.kid.id }}&amp;chore={{ c.id }}#change">{{ c.emoji }} {{ c.name }}</a>{% else %}<span class="mdw-name">{{ c.emoji }} {{ c.name }}</span>{% endif %}
+                {% if c.id in r.added %}<span class="mdw-once" role="img" aria-label="just this day" title="Just this day">1×</span>{% endif %}</li>
             {% endfor %}
           </ul>
-          {% else %}<span class="muted small">none</span>{% endif %}
+          {% elif not r.skipped %}<span class="muted small">none</span>{% endif %}
+          {% if r.skipped %}
+          <ul class="mdw-skips">
+            {% for c in r.skipped %}
+              <li class="mdw-skipped" title="{{ c.name }}"><span class="mdw-mark" role="img" aria-label="skipped">➖</span>
+                {% if d.can_change %}<a class="mdw-name" href="/parent/must-dos?day={{ d.date.isoformat() }}&amp;kid={{ r.kid.id }}&amp;chore={{ c.id }}#change">{{ c.emoji }} {{ c.name }}</a>{% else %}<span class="mdw-name">{{ c.emoji }} {{ c.name }}</span>{% endif %}</li>
+            {% endfor %}
+          </ul>
+          {% endif %}
+          {% if d.can_change %}<a class="mdw-add" href="/parent/must-dos?day={{ d.date.isoformat() }}&amp;kid={{ r.kid.id }}#change" aria-label="Add a must-do for {{ r.kid.name }} on {{ d.date.strftime('%A') }} only">+ Add</a>{% endif %}
         </div>
       {% endfor %}
     {% endfor %}
   </div>
-  <p class="muted small">✅ done · ❌ missed · ⬜ still to do today · ○ coming up. Past weeks use the schedule as it is now.</p>
+  <p class="muted small">✅ done · ❌ missed · ⬜ still to do today · ○ coming up · ➖ skipped · 1× just that day.<br>Tap a chore to skip or swap it for one day, or use + Add. The weekly schedule stays the same. Past weeks use the schedule as it is now.</p>
   {% else %}
     <p class="muted">No must-dos yet.</p>
   {% endif %}
@@ -156,7 +198,7 @@
         <details>
           <summary class="manage-summary">
             <span class="manage-name">{{ c.emoji }} {{ c.name }}{% if not c.is_active %} <span class="badge-tag">paused</span>{% endif %}</span>
-            <span class="muted small">{{ c.kid.avatar_emoji }} {{ c.kid.name }} · {% if c.days == '0123456' %}every day{% else %}{% for d in weekdays %}{% if c.applies_on(loop.index0) %}{{ d }} {% endif %}{% endfor %}{% endif %}</span>
+            <span class="muted small">{{ c.kid.avatar_emoji }} {{ c.kid.name }} · {% if c.days == '0123456' %}every day{% elif not c.days %}one day only{% else %}{% for d in weekdays %}{% if c.applies_on(loop.index0) %}{{ d }} {% endif %}{% endfor %}{% endif %}</span>
           </summary>
           <form method="post" action="/parent/must-dos/{{ c.id }}/edit" class="stack-form" data-emoji-form data-emoji-target="emoji">
             <div class="form-row"><label>Chore</label><input type="text" name="name" value="{{ c.name }}" required maxlength="128"></div>
